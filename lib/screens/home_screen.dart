@@ -1,6 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/fittrack_provider.dart';
+import 'active_workout_screen.dart';
+import 'recovery_check_dialog.dart';
+import 'training_plan_screen.dart';
+import 'training_profile_screen.dart';
+import 'workout_detail_screen.dart';
 
 class HomeScreen extends StatelessWidget {
   final ValueChanged<String> onStartWorkout;
@@ -29,6 +34,34 @@ class HomeScreen extends StatelessWidget {
           const CircleAvatar(radius: 24, child: Icon(Icons.person)),
         ]),
         const SizedBox(height: 22),
+        if (p.activeWorkout != null) ...[
+          Card(
+            color: const Color(0xFFE4F4EC),
+            child: ListTile(
+              leading: const CircleAvatar(
+                backgroundColor: Color(0xFF16A36A),
+                child: Icon(Icons.play_arrow, color: Colors.white),
+              ),
+              title: Text(
+                'Đang tập: ${p.activeWorkout!.title}',
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+              subtitle: Text(
+                '${p.activeWorkout!.totalCompletedSets}/${p.activeWorkout!.totalTargetSets} hiệp hoàn thành',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const ActiveWorkoutScreen(),
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
         Container(
           padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
@@ -63,6 +96,8 @@ class HomeScreen extends StatelessWidget {
                 style: TextStyle(color: Colors.white70)),
           ]),
         ),
+        const SizedBox(height: 22),
+        _SmartPlanTodayCard(p: p),
         const SizedBox(height: 22),
         const _SectionTitle('Tổng quan hoạt động'),
         Row(children: [
@@ -123,6 +158,14 @@ class HomeScreen extends StatelessWidget {
                   title: Text(s.title),
                   subtitle: Text('${s.category} • ${s.durationMinutes} phút'),
                   trailing: const Icon(Icons.chevron_right),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => WorkoutDetailScreen(sessionId: s.id),
+                      ),
+                    );
+                  },
                 ),
               )),
       ],
@@ -188,4 +231,100 @@ class _ActivityTile extends StatelessWidget {
           ),
         ),
       );
+}
+
+class _SmartPlanTodayCard extends StatelessWidget {
+  final FitTrackProvider p;
+  const _SmartPlanTodayCard({required this.p});
+
+  @override
+  Widget build(BuildContext context) {
+    final plan = p.currentPlan;
+    final todayWorkout = p.todaysPlannedWorkout;
+
+    if (plan == null) {
+      return Card(
+        child: ListTile(
+          leading: const CircleAvatar(
+            backgroundColor: Color(0xFFE4F4EC),
+            child: Icon(Icons.auto_awesome, color: Color(0xFF133F32)),
+          ),
+          title: const Text(
+            'Kế hoạch tập thông minh',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+          subtitle: const Text(
+            'Tạo lịch tập cá nhân hóa theo mục tiêu và thiết bị của bạn.',
+          ),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const TrainingProfileScreen()),
+            );
+          },
+        ),
+      );
+    }
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.auto_awesome, color: Color(0xFF16A36A), size: 20),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Hôm nay trong kế hoạch',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const TrainingPlanScreen(),
+                      ),
+                    );
+                  },
+                  child: const Text('Lịch tuần'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            if (todayWorkout != null) ...[
+              Text(
+                todayWorkout.title,
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${todayWorkout.primaryMuscleGroup} • ~${todayWorkout.estimatedMinutes} phút • ${todayWorkout.exercises.length} bài tập',
+                style: const TextStyle(color: Colors.black54),
+              ),
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                onPressed: () => confirmStartPlannedWorkoutWithRecovery(
+                  context,
+                  p,
+                  todayWorkout,
+                ),
+                icon: const Icon(Icons.play_arrow),
+                label: const Text('Bắt đầu tập hôm nay'),
+              ),
+            ] else
+              const Text(
+                'Hôm nay là ngày nghỉ phục hồi trong kế hoạch của bạn.',
+                style: TextStyle(color: Colors.black54),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }

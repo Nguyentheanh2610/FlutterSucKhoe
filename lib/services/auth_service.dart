@@ -1,21 +1,46 @@
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'api_service.dart';
 
 class AuthService {
+  static const _tokenKey = 'fittrack_token';
+  static const _userIdKey = 'fittrack_user_id';
+  static const _userNameKey = 'fittrack_user_name';
+
   final ApiService api;
-  final FlutterSecureStorage _secure = const FlutterSecureStorage();
-  AuthService(this.api);
+  final FlutterSecureStorage _secure;
+
+  AuthService(this.api, {FlutterSecureStorage? secureStorage})
+      : _secure = secureStorage ?? const FlutterSecureStorage();
+
   String? token;
   Map<String, dynamic>? user;
+  String? _cachedUserId;
+  String? _cachedUserName;
+
   bool get isLoggedIn => token != null && token!.isNotEmpty;
+  String? get accountId => user?['id']?.toString() ?? _cachedUserId;
+  String? get userName => user?['name']?.toString() ?? _cachedUserName;
 
   Future<bool> restore() async {
-    token = await _secure.read(key: 'fittrack_token');
-    if (token == null) return false;
+    token = await _secure.read(key: _tokenKey);
+    _cachedUserId = await _secure.read(key: _userIdKey);
+    _cachedUserName = await _secure.read(key: _userNameKey);
+
+    if (token == null || token!.isEmpty) return false;
     api.setToken(token);
     try {
       user = await api.me();
+      final id = user?['id']?.toString();
+      final name = user?['name']?.toString();
+      if (id != null && id.isNotEmpty) {
+        _cachedUserId = id;
+        await _secure.write(key: _userIdKey, value: id);
+      }
+      if (name != null && name.isNotEmpty) {
+        _cachedUserName = name;
+        await _secure.write(key: _userNameKey, value: name);
+      }
       return true;
     } on DioException catch (error) {
       // Keep the locally saved session when the server is unreachable.
@@ -48,7 +73,17 @@ class AuthService {
     user = Map<String, dynamic>.from(result['user'] as Map);
     if (token == null) throw Exception('Máy chủ không trả về token đăng nhập.');
     api.setToken(token);
-    await _secure.write(key: 'fittrack_token', value: token);
+    await _secure.write(key: _tokenKey, value: token);
+    final id = user?['id']?.toString();
+    final name = user?['name']?.toString();
+    if (id != null && id.isNotEmpty) {
+      _cachedUserId = id;
+      await _secure.write(key: _userIdKey, value: id);
+    }
+    if (name != null && name.isNotEmpty) {
+      _cachedUserName = name;
+      await _secure.write(key: _userNameKey, value: name);
+    }
   }
 
   Future<void> signOut() async {
@@ -61,7 +96,11 @@ class AuthService {
   Future<void> signOutLocal() async {
     token = null;
     user = null;
+    _cachedUserId = null;
+    _cachedUserName = null;
     api.setToken(null);
-    await _secure.delete(key: 'fittrack_token');
+    await _secure.delete(key: _tokenKey);
+    await _secure.delete(key: _userIdKey);
+    await _secure.delete(key: _userNameKey);
   }
 }

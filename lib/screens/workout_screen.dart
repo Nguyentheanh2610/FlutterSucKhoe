@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/fitness_models.dart';
 import '../providers/fittrack_provider.dart';
+import 'active_workout_screen.dart';
+import 'exercise_library_screen.dart';
+import 'workout_builder_screen.dart';
 
 class WorkoutScreen extends StatefulWidget {
   final String? initialCategory;
@@ -70,9 +73,168 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
     }
   }
 
+  Future<void> _startFromTemplate(
+    BuildContext context,
+    FitTrackProvider provider,
+    WorkoutTemplate tpl,
+  ) async {
+    await provider.startWorkoutFromTemplate(tpl);
+    if (!context.mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const ActiveWorkoutScreen()),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final provider = context.watch<FitTrackProvider>();
+    final active = provider.activeWorkout;
+
     return ListView(padding: const EdgeInsets.all(20), children: [
+      if (active != null) ...[
+        Card(
+          color: const Color(0xFF133F32),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'BUỔI TẬP ĐANG DIỄN RA',
+                  style: TextStyle(color: Colors.white70, fontSize: 12),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  active.title,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${active.totalCompletedSets}/${active.totalTargetSets} hiệp hoàn thành',
+                  style: const TextStyle(color: Colors.white70),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    FilledButton.icon(
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const ActiveWorkoutScreen(),
+                          ),
+                        );
+                      },
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF67D7A5),
+                        foregroundColor: const Color(0xFF133F32),
+                      ),
+                      icon: const Icon(Icons.play_arrow),
+                      label: const Text('Tiếp tục tập'),
+                    ),
+                    const SizedBox(width: 8),
+                    TextButton(
+                      onPressed: () => provider.discardActiveWorkout(),
+                      child: const Text(
+                        'Bỏ qua',
+                        style: TextStyle(color: Colors.white70),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+      ],
+      Row(
+        children: [
+          Expanded(
+            child: FilledButton.icon(
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => WorkoutBuilderScreen(initialCategory: category),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.add_circle_outline),
+              label: const Text('Tạo buổi tập'),
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const ExerciseLibraryScreen(),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.menu_book_outlined),
+              label: const Text('Thư viện bài'),
+              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 22),
+      const Text(
+        'Mẫu buổi tập gợi ý',
+        style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+      ),
+      const SizedBox(height: 8),
+      ...provider.templates.map(
+        (tpl) => Card(
+          margin: const EdgeInsets.only(bottom: 10),
+          child: ListTile(
+            leading: CircleAvatar(
+              backgroundColor: const Color(0xFFE4F4EC),
+              child: Icon(
+                tpl.isSystem ? Icons.auto_awesome : Icons.bookmark,
+                color: const Color(0xFF133F32),
+              ),
+            ),
+            title: Text(
+              tpl.name,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            subtitle: Text('${tpl.category} • ${tpl.exercises.length} bài tập'),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: 'Tùy chỉnh mẫu',
+                  icon: const Icon(Icons.edit_outlined),
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => WorkoutBuilderScreen(initialTemplate: tpl),
+                      ),
+                    );
+                  },
+                ),
+                FilledButton.tonal(
+                  onPressed: () => _startFromTemplate(context, provider, tpl),
+                  child: const Text('Tập'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      const SizedBox(height: 22),
       Text('Ghi buổi tập',
           style: Theme.of(context)
               .textTheme
@@ -80,7 +242,7 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
               ?.copyWith(fontWeight: FontWeight.bold)),
       const SizedBox(height: 6),
       const Text('Ghi lại kết quả nhanh chóng, kể cả khi không có Internet.'),
-      const SizedBox(height: 20),
+      const SizedBox(height: 16),
       const Text('Loại hình tập luyện',
           style: TextStyle(fontWeight: FontWeight.w600)),
       const SizedBox(height: 8),
@@ -125,16 +287,14 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
         label: Text(isSaving ? 'Đang lưu...' : 'Lưu buổi tập'),
         style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
       ),
-      const SizedBox(height: 20),
-      const Card(
+      const SizedBox(height: 16),
+      Card(
           child: Padding(
-        padding: EdgeInsets.all(16),
+        padding: const EdgeInsets.all(16),
         child: Row(children: [
-          Icon(Icons.cloud_off_outlined, color: Color(0xFF16A36A)),
-          SizedBox(width: 12),
-          Expanded(
-              child: Text(
-                  'Dữ liệu được lưu cục bộ trên thiết bị. Bản MVP chưa bật đồng bộ máy chủ.')),
+          const Icon(Icons.cloud_done_outlined, color: Color(0xFF16A36A)),
+          const SizedBox(width: 12),
+          Expanded(child: Text(provider.syncMessage)),
         ]),
       )),
     ]);

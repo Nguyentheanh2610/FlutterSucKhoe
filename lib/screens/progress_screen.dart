@@ -1,7 +1,10 @@
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../core/date_time_utils.dart';
 import '../providers/fittrack_provider.dart';
+import 'recovery_dashboard_screen.dart';
+import 'workout_detail_screen.dart';
 
 class ProgressScreen extends StatelessWidget {
   const ProgressScreen({super.key});
@@ -10,25 +13,33 @@ class ProgressScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.watch<FitTrackProvider>();
     final now = DateTime.now();
+    final todayVn = DateTimeUtils.startOfVietnamDay(now);
     final days = List<DateTime>.generate(
-        7,
-        (i) => DateTime(now.year, now.month, now.day)
-            .subtract(Duration(days: 6 - i)));
+        7, (i) => todayVn.subtract(Duration(days: 6 - i)));
     final minutes = days
         .map((day) => p.sessions
-            .where((s) =>
-                s.startedAt.year == day.year &&
-                s.startedAt.month == day.month &&
-                s.startedAt.day == day.day)
+            .where((s) => DateTimeUtils.isSameVietnamDay(s.startedAt, day))
             .fold<int>(0, (sum, s) => sum + s.durationMinutes))
         .toList();
     final totalWeek = minutes.fold<int>(0, (a, b) => a + b);
     final weekdayNames = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
-    final dayLabels = days.map((d) => weekdayNames[d.weekday - 1]).toList();
-    final categories = <String, int>{};
-    for (final session in p.sessions) {
-      categories[session.category] = (categories[session.category] ?? 0) + 1;
-    }
+    final dayLabels = days
+        .map((d) => weekdayNames[DateTimeUtils.toVietnamWallClock(d).weekday - 1])
+        .toList();
+
+    // 4-week volume & session count series
+    final currentWeekStart = DateTimeUtils.startOfVietnamWeek(now);
+    final weekStarts = List<DateTime>.generate(
+        4, (i) => currentWeekStart.subtract(Duration(days: (3 - i) * 7)));
+    final weeklyVolumes = weekStarts.map((ws) {
+      final we = ws.add(const Duration(days: 7));
+      return p.sessions
+          .where((s) => !s.startedAt.isBefore(ws) && s.startedAt.isBefore(we))
+          .fold<double>(0.0, (sum, s) => sum + s.totalVolume);
+    }).toList();
+    final maxWeeklyVol = weeklyVolumes.reduce((a, b) => a > b ? a : b);
+
+    final muscleCounts = p.muscleGroupFrequency;
     final weights = p.metrics.where((m) => m.type == 'Cân nặng').toList()
       ..sort((a, b) => a.recordedAt.compareTo(b.recordedAt));
     final recentWeights =
@@ -43,6 +54,34 @@ class ProgressScreen extends StatelessWidget {
       const SizedBox(height: 6),
       const Text(
           'Thống kê dựa trên dữ liệu tập luyện và chỉ số bạn đã ghi nhận.'),
+      const SizedBox(height: 14),
+      Card(
+        color: const Color(0xFFE4F4EC),
+        child: ListTile(
+          leading: const CircleAvatar(
+            backgroundColor: Color(0xFF16A36A),
+            child: Icon(Icons.favorite_outline, color: Colors.white),
+          ),
+          title: Text(
+            'Phục hồi hôm nay: ${p.todaysRecoveryAssessment.status.label}',
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+          subtitle: Text(
+            p.todaysRecoveryAssessment.reasons.first,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => const RecoveryDashboardScreen(),
+              ),
+            );
+          },
+        ),
+      ),
       const SizedBox(height: 18),
       Row(children: [
         Expanded(
@@ -56,8 +95,20 @@ class ProgressScreen extends StatelessWidget {
       const SizedBox(height: 10),
       Row(children: [
         Expanded(
-            child: _StatCard('Tuần này', '${p.sessionsThisWeek} buổi',
-                Icons.calendar_month)),
+            child: _StatCard('Tổng hiệp / Reps',
+                '${p.totalSetsCount} / ${p.totalRepsCount}', Icons.repeat)),
+        const SizedBox(width: 10),
+        Expanded(
+            child: _StatCard(
+                'Tổng volume tạ',
+                '${p.totalVolume.toStringAsFixed(0)} kg',
+                Icons.bar_chart)),
+      ]),
+      const SizedBox(height: 10),
+      Row(children: [
+        Expanded(
+            child: _StatCard('Ngày tập tuần này',
+                '${p.activeDaysThisWeek} ngày', Icons.calendar_month)),
         const SizedBox(width: 10),
         Expanded(
             child: _StatCard(
@@ -66,18 +117,18 @@ class ProgressScreen extends StatelessWidget {
                 Icons.monitor_weight)),
       ]),
       const SizedBox(height: 22),
-      const Text('Thời lượng vận động – 7 ngày gần đây',
+      const Text('Thời lượng vận động – 7 ngày gần đây (phút)',
           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
       const SizedBox(height: 10),
       Card(
           child: Padding(
               padding: const EdgeInsets.fromLTRB(12, 20, 18, 12),
               child: SizedBox(
-                  height: 220,
+                  height: 210,
                   child: BarChart(BarChartData(
                     maxY: (minutes.reduce((a, b) => a > b ? a : b).toDouble() +
                             10)
-                        .clamp(10, 180)
+                        .clamp(10, 240)
                         .toDouble(),
                     gridData:
                         const FlGridData(show: true, drawVerticalLine: false),
@@ -89,7 +140,7 @@ class ProgressScreen extends StatelessWidget {
                           sideTitles: SideTitles(showTitles: false)),
                       leftTitles: const AxisTitles(
                           sideTitles:
-                              SideTitles(showTitles: true, reservedSize: 30)),
+                              SideTitles(showTitles: true, reservedSize: 32)),
                       bottomTitles: AxisTitles(
                           sideTitles: SideTitles(
                               showTitles: true,
@@ -116,19 +167,66 @@ class ProgressScreen extends StatelessWidget {
           child: Text('Tổng 7 ngày: $totalWeek phút',
               style: const TextStyle(fontWeight: FontWeight.w600))),
       const SizedBox(height: 22),
-      const Text('Phân bổ buổi tập theo loại',
+      const Text('Volume tạ theo tuần – 4 tuần gần đây (kg)',
           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
       const SizedBox(height: 10),
       Card(
           child: Padding(
               padding: const EdgeInsets.all(16),
-              child: categories.isEmpty
+              child: maxWeeklyVol <= 0
+                  ? const Text(
+                      'Chưa có dữ liệu volume tạ. Hoàn thành các hiệp tập có mức tạ để xem biểu đồ.')
+                  : SizedBox(
+                      height: 190,
+                      child: BarChart(BarChartData(
+                        maxY: (maxWeeklyVol * 1.2).clamp(10, 1000000).toDouble(),
+                        gridData: const FlGridData(
+                            show: true, drawVerticalLine: false),
+                        borderData: FlBorderData(show: false),
+                        titlesData: FlTitlesData(
+                          topTitles: const AxisTitles(
+                              sideTitles: SideTitles(showTitles: false)),
+                          rightTitles: const AxisTitles(
+                              sideTitles: SideTitles(showTitles: false)),
+                          leftTitles: const AxisTitles(
+                              sideTitles: SideTitles(
+                                  showTitles: true, reservedSize: 42)),
+                          bottomTitles: AxisTitles(
+                              sideTitles: SideTitles(
+                                  showTitles: true,
+                                  getTitlesWidget: (v, meta) {
+                                    final i = v.toInt();
+                                    const labels = ['3T trước', '2T trước', 'Tuần trước', 'Tuần này'];
+                                    return Padding(
+                                        padding: const EdgeInsets.only(top: 6),
+                                        child: Text(
+                                            i >= 0 && i < 4 ? labels[i] : '',
+                                            style: const TextStyle(fontSize: 10)));
+                                  })),
+                        ),
+                        barGroups: List.generate(
+                            4,
+                            (i) => BarChartGroupData(x: i, barRods: [
+                                  BarChartRodData(
+                                      toY: weeklyVolumes[i],
+                                      width: 22,
+                                      borderRadius: BorderRadius.circular(5))
+                                ])),
+                      ))))),
+      const SizedBox(height: 22),
+      const Text('Tần suất tập theo nhóm cơ / loại hình',
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
+      const SizedBox(height: 10),
+      Card(
+          child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: muscleCounts.isEmpty
                   ? const Text('Chưa có dữ liệu để phân loại.')
                   : Column(children: [
                       SizedBox(
                           height: 190,
                           child: PieChart(PieChartData(
-                              sections: categories.entries
+                              sections: muscleCounts.entries
                                   .map((e) => PieChartSectionData(
                                       value: e.value.toDouble(),
                                       title: '${e.key}\n${e.value}',
@@ -141,7 +239,7 @@ class ProgressScreen extends StatelessWidget {
                               sectionsSpace: 3,
                               centerSpaceRadius: 28))),
                       const SizedBox(height: 8),
-                      ...categories.entries.map((e) => Padding(
+                      ...muscleCounts.entries.map((e) => Padding(
                           padding: const EdgeInsets.symmetric(vertical: 3),
                           child: Row(children: [
                             Expanded(child: Text(e.key)),
@@ -151,7 +249,7 @@ class ProgressScreen extends StatelessWidget {
                           ]))),
                     ]))),
       const SizedBox(height: 22),
-      const Text('Biến động cân nặng',
+      const Text('Biến động cân nặng (kg)',
           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
       const SizedBox(height: 10),
       Card(
@@ -186,10 +284,15 @@ class ProgressScreen extends StatelessWidget {
                                     showTitles: true,
                                     getTitlesWidget: (v, meta) {
                                       final i = v.toInt();
+                                      if (i < 0 || i >= recentWeights.length) {
+                                        return const Text('',
+                                            style: TextStyle(fontSize: 10));
+                                      }
+                                      final vnDate =
+                                          DateTimeUtils.toVietnamWallClock(
+                                              recentWeights[i].recordedAt);
                                       return Text(
-                                          i >= 0 && i < recentWeights.length
-                                              ? '${recentWeights[i].recordedAt.day}/${recentWeights[i].recordedAt.month}'
-                                              : '',
+                                          '${vnDate.day}/${vnDate.month}',
                                           style: const TextStyle(fontSize: 10));
                                     }))),
                         lineBarsData: [
@@ -217,7 +320,16 @@ class ProgressScreen extends StatelessWidget {
                 leading:
                     const Icon(Icons.check_circle, color: Color(0xFF16A36A)),
                 title: Text(s.title),
-                subtitle: Text('${s.category} • ${s.durationMinutes} phút')))),
+                subtitle: Text(
+                    '${s.category} • ${s.durationMinutes} phút${s.totalVolume > 0 ? ' • ${s.totalVolume.toStringAsFixed(0)} kg vol' : ''}'),
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => WorkoutDetailScreen(sessionId: s.id),
+                    ),
+                  );
+                }))),
     ]);
   }
 }
@@ -236,7 +348,7 @@ class _StatCard extends StatelessWidget {
             const SizedBox(height: 8),
             Text(value,
                 style:
-                    const TextStyle(fontSize: 21, fontWeight: FontWeight.bold)),
+                    const TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
             Text(title, style: const TextStyle(color: Colors.black54))
           ])));
 }

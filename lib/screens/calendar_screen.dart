@@ -1,16 +1,50 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
+import '../core/date_time_utils.dart';
 import '../models/fitness_models.dart';
 import '../providers/fittrack_provider.dart';
+import 'training_plan_screen.dart';
+import 'workout_detail_screen.dart';
 
-class CalendarScreen extends StatelessWidget {
+enum _HistoryFilter { today, days7, days30, all }
+
+class CalendarScreen extends StatefulWidget {
   const CalendarScreen({super.key});
+
+  @override
+  State<CalendarScreen> createState() => _CalendarScreenState();
+}
+
+class _CalendarScreenState extends State<CalendarScreen> {
+  _HistoryFilter _filter = _HistoryFilter.all;
+
+  List<WorkoutSession> _applyFilter(List<WorkoutSession> sessions) {
+    final now = DateTime.now();
+    switch (_filter) {
+      case _HistoryFilter.today:
+        return sessions
+            .where((s) => DateTimeUtils.isSameVietnamDay(s.startedAt, now))
+            .toList();
+      case _HistoryFilter.days7:
+        final cutoff =
+            DateTimeUtils.startOfVietnamDay(now).subtract(const Duration(days: 6));
+        return sessions.where((s) => !s.startedAt.isBefore(cutoff)).toList();
+      case _HistoryFilter.days30:
+        final cutoff =
+            DateTimeUtils.startOfVietnamDay(now).subtract(const Duration(days: 29));
+        return sessions.where((s) => !s.startedAt.isBefore(cutoff)).toList();
+      case _HistoryFilter.all:
+        return sessions;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = context.watch<FitTrackProvider>();
     final now = DateTime.now();
+    final filtered = _applyFilter(p.sessions);
+
     return ListView(padding: const EdgeInsets.all(20), children: [
       Text('Lịch tập',
           style: Theme.of(context)
@@ -20,6 +54,32 @@ class CalendarScreen extends StatelessWidget {
       const SizedBox(height: 6),
       Text(
           'Ngày ${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}/${now.year}'),
+      const SizedBox(height: 14),
+      Card(
+        color: const Color(0xFFE4F4EC),
+        child: ListTile(
+          leading: const CircleAvatar(
+            backgroundColor: Color(0xFF16A36A),
+            child: Icon(Icons.auto_awesome, color: Colors.white),
+          ),
+          title: Text(
+            p.currentPlan?.name ?? 'Kế hoạch tập thông minh',
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+          subtitle: Text(
+            p.currentPlan == null
+                ? 'Tạo lịch tập tự động phù hợp mục tiêu & thiết bị'
+                : '${p.currentPlan!.daysPerWeek} buổi/tuần • Xem lịch 7 ngày & đề xuất',
+          ),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const TrainingPlanScreen()),
+            );
+          },
+        ),
+      ),
       const SizedBox(height: 18),
       Card(
           child: Padding(
@@ -77,25 +137,65 @@ class CalendarScreen extends StatelessWidget {
       const Text('Lịch sử buổi tập',
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
       const SizedBox(height: 10),
-      if (p.sessions.isEmpty)
+      Wrap(
+        spacing: 8,
+        children: [
+          ChoiceChip(
+            label: const Text('Hôm nay'),
+            selected: _filter == _HistoryFilter.today,
+            onSelected: (_) => setState(() => _filter = _HistoryFilter.today),
+          ),
+          ChoiceChip(
+            label: const Text('7 ngày'),
+            selected: _filter == _HistoryFilter.days7,
+            onSelected: (_) => setState(() => _filter = _HistoryFilter.days7),
+          ),
+          ChoiceChip(
+            label: const Text('30 ngày'),
+            selected: _filter == _HistoryFilter.days30,
+            onSelected: (_) => setState(() => _filter = _HistoryFilter.days30),
+          ),
+          ChoiceChip(
+            label: const Text('Tất cả'),
+            selected: _filter == _HistoryFilter.all,
+            onSelected: (_) => setState(() => _filter = _HistoryFilter.all),
+          ),
+        ],
+      ),
+      const SizedBox(height: 10),
+      if (filtered.isEmpty)
         const Card(
             child: Padding(
                 padding: EdgeInsets.all(18),
-                child: Text('Chưa có dữ liệu lịch tập.')))
+                child: Text(
+                    'Chưa có buổi tập nào trong khoảng thời gian này. Hãy bắt đầu một buổi tập nhé!')))
       else
-        ...p.sessions.map((s) => Card(
-                child: ListTile(
+        ...filtered.map((s) {
+          final vol = s.totalVolume;
+          final volText = vol > 0 ? ' • ${vol.toStringAsFixed(0)} kg vol' : '';
+          return Card(
+            child: ListTile(
               leading: const CircleAvatar(child: Icon(Icons.event_available)),
               title: Text(s.title),
               subtitle: Text(
-                  '${DateFormat('dd/MM/yyyy • HH:mm').format(s.startedAt)}\n${s.category} • ${s.durationMinutes} phút'),
+                  '${DateFormat('dd/MM/yyyy • HH:mm').format(s.startedAt.toLocal())}\n${s.category} • ${s.durationMinutes} phút$volText'),
               isThreeLine: true,
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => WorkoutDetailScreen(sessionId: s.id),
+                  ),
+                );
+              },
               trailing: IconButton(
                 tooltip: 'Sửa buổi tập',
                 icon: const Icon(Icons.edit_outlined),
                 onPressed: () => _editWorkout(context, p, s),
               ),
-            ))),
+            ),
+          );
+        }),
     ]);
   }
 }
@@ -179,14 +279,12 @@ Future<void> _editWorkout(
                         .add(Duration(minutes: session.durationMinutes));
                 Navigator.pop(
                     dialogContext,
-                    WorkoutSession(
-                      id: session.id,
+                    session.copyWith(
                       title: titleController.text.trim(),
                       category: category,
                       startedAt: endedAt.subtract(Duration(minutes: duration)),
                       endedAt: endedAt,
                       durationMinutes: duration,
-                      sets: session.sets,
                     ));
               },
               child: const Text('Lưu'),

@@ -10,16 +10,19 @@ import 'services/auth_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final fitTrack = FitTrackProvider();
-  await fitTrack.load();
-  final auth = AuthService(ApiService());
+  final apiService = ApiService();
+  final auth = AuthService(apiService);
   final loggedIn = await auth.restore();
+  final accountId = loggedIn ? (auth.user?['id']?.toString()) : null;
+
+  final fitTrack = FitTrackProvider(apiService: apiService);
+  await fitTrack.load(accountId: accountId);
+
   if (loggedIn && fitTrack.userName == 'Bạn' && auth.user?['name'] is String) {
     await fitTrack.updateName(auth.user!['name'] as String);
   }
-  fitTrack.api.setToken(auth.token);
   if (loggedIn) {
-    fitTrack.syncNow();
+    unawaited(fitTrack.syncNow());
   }
   runApp(MultiProvider(providers: [
     ChangeNotifierProvider.value(value: fitTrack),
@@ -63,20 +66,22 @@ class _FitTrackAppState extends State<FitTrackApp> {
                 final authService = context.read<AuthService>();
                 final fitTrackProvider = context.read<FitTrackProvider>();
                 await authService.signOut();
-                fitTrackProvider.api.setToken(null);
+                await fitTrackProvider.switchAccount(null);
                 if (!mounted) return;
                 setState(() => loggedIn = false);
               })
             : AuthScreen(
                 auth: context.read<AuthService>(),
-                onSuccess: () {
+                onSuccess: () async {
                   final authService = context.read<AuthService>();
                   final fitTrackProvider = context.read<FitTrackProvider>();
+                  final accountId = authService.user?['id']?.toString();
+                  await fitTrackProvider.switchAccount(accountId);
                   final name = authService.user?['name'];
-                  if (name is String) {
-                    unawaited(fitTrackProvider.updateName(name));
+                  if (name is String && fitTrackProvider.userName == 'Bạn') {
+                    await fitTrackProvider.updateName(name);
                   }
-                  fitTrackProvider.api.setToken(authService.token);
+                  if (!mounted) return;
                   setState(() => loggedIn = true);
                   unawaited(fitTrackProvider.syncNow());
                 }),

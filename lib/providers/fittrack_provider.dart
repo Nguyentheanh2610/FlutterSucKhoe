@@ -1,22 +1,59 @@
 import 'dart:async';
-import 'dart:convert';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
+import '../core/date_time_utils.dart';
 import '../data/local_store.dart';
 import '../models/fitness_models.dart';
+import '../models/recovery_models.dart';
+import '../models/sync_models.dart';
+import '../models/training_plan_models.dart';
+import '../repositories/exercise_repository.dart';
+import '../repositories/health_metric_repository.dart';
+import '../repositories/sleep_repository.dart';
+import '../repositories/sync_repository.dart';
+import '../repositories/training_plan_repository.dart';
+import '../repositories/user_preferences_repository.dart';
+import '../repositories/wellness_repository.dart';
+import '../repositories/workout_repository.dart';
+import '../services/adaptive_plan_engine.dart';
 import '../services/api_service.dart';
 import '../services/notification_service.dart';
+import '../services/recovery_engine.dart';
+import '../services/smart_plan_generator.dart';
 
 class FitTrackProvider extends ChangeNotifier {
-  final LocalStore _store = LocalStore();
+  final LocalStore _store;
+  final ApiService api;
+  final NotificationService notifications;
+  final WorkoutRepository _workoutRepo;
+  final HealthMetricRepository _metricRepo;
+  final UserPreferencesRepository _prefsRepo;
+  final SyncRepository _syncRepo;
+  final ExerciseRepository exerciseRepo;
+  final TrainingPlanRepository _planRepo;
+  final SmartPlanGenerator _planGenerator;
+  final AdaptivePlanEngine _adaptiveEngine;
+  final SleepRepository _sleepRepo;
+  final WellnessRepository _wellnessRepo;
+  final RecoveryEngine _recoveryEngine;
+  final Stream<List<ConnectivityResult>>? _connectivityStream;
   final Uuid _uuid = const Uuid();
-  final ApiService api = ApiService();
-  final NotificationService notifications = NotificationService();
+
   StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
 
+  String currentAccountId = LocalStore.guestNamespace;
   List<WorkoutSession> sessions = [];
   List<HealthMetric> metrics = [];
+  List<WorkoutTemplate> templates = [];
+  ActiveWorkoutState? activeWorkout;
+  TrainingProfile? trainingProfile;
+  List<TrainingPlan> trainingPlans = [];
+  TrainingPlan? currentPlan;
+  List<PlanRecommendation> recommendations = [];
+  List<SleepRecord> sleepRecords = [];
+  List<WellnessCheckIn> wellnessCheckIns = [];
+  String? _activePlannedWorkoutId;
   List<int> plannedWeekdays = [1, 3, 5];
   int weeklyGoal = 3;
   String userName = 'Bạn';
@@ -24,130 +61,495 @@ class FitTrackProvider extends ChangeNotifier {
   bool isSyncing = false;
   bool _syncRequested = false;
   bool reminderEnabled = false;
+  SyncStateStatus syncState = SyncStateStatus.pending;
   String syncMessage = 'Chưa đồng bộ';
+  String? lastError;
 
-  final List<Exercise> exercises = const [
-    Exercise(id: 'e1', name: 'Squat', category: 'Gym', muscleGroup: 'Chân'),
-    Exercise(
-        id: 'e2', name: 'Chống đẩy', category: 'Tập nhà', muscleGroup: 'Ngực'),
-    Exercise(id: 'e3', name: 'Plank', category: 'HIIT', muscleGroup: 'Core'),
-    Exercise(
-        id: 'e4',
-        name: 'Chạy bộ',
-        category: 'Chạy bộ',
-        muscleGroup: 'Tim mạch'),
-    Exercise(
-        id: 'e5', name: 'Đạp xe', category: 'Đạp xe', muscleGroup: 'Tim mạch'),
-    Exercise(
-        id: 'e6',
-        name: 'Giãn cơ toàn thân',
-        category: 'Mobility',
-        muscleGroup: 'Toàn thân'),
-  ];
+  List<Exercise> get exercises => exerciseRepo.getAll();
 
-  Future<void> load() async {
-    sessions = await _store.getSessions();
-    metrics = await _store.getMetrics();
-    weeklyGoal = await _store.getWeeklyGoal();
-    plannedWeekdays = await _store.getPlannedWeekdays();
-    userName = await _store.getUserName();
-    reminderEnabled = await _store.getReminderEnabled();
-    if (reminderEnabled) {
+  FitTrackProvider({
+    LocalStore? store,
+    ApiService? apiService,
+    NotificationService? notificationService,
+    WorkoutRepository? workoutRepository,
+    HealthMetricRepository? metricRepository,
+    UserPreferencesRepository? preferencesRepository,
+    SyncRepository? syncRepository,
+    ExerciseRepository? exerciseRepository,
+    TrainingPlanRepository? trainingPlanRepository,
+    SmartPlanGenerator? planGenerator,
+    AdaptivePlanEngine? adaptiveEngine,
+    SleepRepository? sleepRepository,
+    WellnessRepository? wellnessRepository,
+    RecoveryEngine? recoveryEngine,
+    Stream<List<ConnectivityResult>>? connectivityStream,
+  })  : _store = store ?? LocalStore(),
+        api = apiService ?? ApiService(),
+        notifications = notificationService ?? NotificationService(),
+        _workoutRepo =
+            workoutRepository ?? WorkoutRepository(store: store ?? LocalStore()),
+        _metricRepo = metricRepository ??
+            HealthMetricRepository(store: store ?? LocalStore()),
+        _prefsRepo = preferencesRepository ??
+            UserPreferencesRepository(store: store ?? LocalStore()),
+        _syncRepo = syncRepository ??
+            SyncRepository(
+              store: store ?? LocalStore(),
+              api: apiService ?? ApiService(),
+            ),
+        exerciseRepo = exerciseRepository ?? const ExerciseRepository(),
+        _planRepo = trainingPlanRepository ??
+            TrainingPlanRepository(store: store ?? LocalStore()),
+        _planGenerator = planGenerator ?? const SmartPlanGenerator(),
+        _adaptiveEngine = adaptiveEngine ?? const AdaptivePlanEngine(),
+        _sleepRepo =
+            sleepRepository ?? SleepRepository(store: store ?? LocalStore()),
+        _wellnessRepo = wellnessRepository ??
+            WellnessRepository(store: store ?? LocalStore()),
+        _recoveryEngine = recoveryEngine ?? const RecoveryEngine(),
+        _connectivityStream = connectivityStream;
+
+  Future<void> load({String? accountId, bool listenConnectivity = true}) async {
+    await _store.ensureInitialized();
+    currentAccountId = _normalizeAccountId(accountId);
+    await _loadAccountData();
+    isLoaded = true;
+
+    if (listenConnectivity) {
+      _connectivitySubscription ??=
+          (_connectivityStream ?? Connectivity().onConnectivityChanged)
+              .listen((results) {
+        if (!results.contains(ConnectivityResult.none)) {
+          unawaited(syncNow());
+        }
+      });
+    }
+    notifyListeners();
+  }
+
+  Future<void> switchAccount(String? accountId) async {
+    final nextId = _normalizeAccountId(accountId);
+    if (nextId == currentAccountId && isLoaded) return;
+    currentAccountId = nextId;
+    lastError = null;
+    await _store.ensureInitialized();
+    await _loadAccountData();
+    notifyListeners();
+  }
+
+  String _normalizeAccountId(String? accountId) {
+    final clean = accountId?.trim() ?? '';
+    return clean.isEmpty ? LocalStore.guestNamespace : clean;
+  }
+
+  Future<void> _loadAccountData() async {
+    sessions = await _workoutRepo.getActiveSessions(accountId: currentAccountId);
+    metrics = await _metricRepo.getActiveMetrics(accountId: currentAccountId);
+    templates = await _workoutRepo.getTemplates(accountId: currentAccountId);
+    activeWorkout =
+        await _workoutRepo.getActiveWorkout(accountId: currentAccountId);
+    trainingProfile = await _planRepo.getProfile(accountId: currentAccountId);
+    trainingPlans = await _planRepo.getAllPlans(accountId: currentAccountId);
+    currentPlan = await _planRepo.getCurrentPlan(accountId: currentAccountId);
+    sleepRecords = await _sleepRepo.getActiveRecords(accountId: currentAccountId);
+    wellnessCheckIns =
+        await _wellnessRepo.getActiveCheckIns(accountId: currentAccountId);
+    recommendations =
+        await _planRepo.getRecommendations(accountId: currentAccountId);
+    if (currentPlan != null) {
+      recommendations = _adaptiveEngine.evaluateRecommendations(
+        plan: currentPlan!,
+        profile: trainingProfile,
+        sessions: sessions,
+        existing: recommendations,
+      );
+      await _planRepo.saveRecommendations(
+        accountId: currentAccountId,
+        items: recommendations,
+      );
+    }
+    final prefs = await _prefsRepo.load(accountId: currentAccountId);
+    weeklyGoal = prefs.weeklyGoal;
+    plannedWeekdays = prefs.plannedWeekdays;
+    userName = prefs.userName;
+    reminderEnabled = prefs.reminderEnabled;
+
+    if (reminderEnabled && !kIsWeb) {
       try {
         await notifications.initialize();
         await notifications.scheduleDailyReminder();
       } catch (_) {}
     }
-    isLoaded = true;
-    _connectivitySubscription ??=
-        Connectivity().onConnectivityChanged.listen((results) {
-      if (!results.contains(ConnectivityResult.none)) syncNow();
-    });
-    notifyListeners();
+
+    final queue = await _syncRepo.getQueue(accountId: currentAccountId);
+    _updateQueueStatusMessage(queue);
   }
+
+  void _updateQueueStatusMessage(List<SyncQueueItem> queue) {
+    final failed = queue.where((q) => q.status == SyncQueueStatus.failed).length;
+    final conflict =
+        queue.where((q) => q.status == SyncQueueStatus.conflict).length;
+    final pending = queue.length - failed - conflict;
+
+    if (conflict > 0) {
+      syncState = SyncStateStatus.failed;
+      syncMessage = 'Có $conflict mục xung đột phiên bản';
+    } else if (failed > 0) {
+      syncState = SyncStateStatus.failed;
+      syncMessage = 'Có $failed mục đồng bộ thất bại';
+    } else if (pending > 0) {
+      syncState = SyncStateStatus.pending;
+      syncMessage = 'Có $pending mục chờ đồng bộ';
+    } else {
+      syncState = SyncStateStatus.synced;
+      syncMessage = 'Chưa đồng bộ';
+    }
+  }
+
+  // --- Workout Session CRUD ---
 
   Future<void> addSession({
     required String title,
     required String category,
     required int durationMinutes,
     required List<SetLog> sets,
+    String notes = '',
+    List<WorkoutExerciseLog> exercises = const [],
+    WorkoutStatus status = WorkoutStatus.completed,
   }) async {
-    final now = DateTime.now();
-    final session = WorkoutSession(
-      id: _uuid.v4(),
+    lastError = null;
+    await _workoutRepo.createSession(
+      accountId: currentAccountId,
       title: title,
       category: category,
-      startedAt: now.subtract(Duration(minutes: durationMinutes)),
-      endedAt: now,
       durationMinutes: durationMinutes,
+      status: status,
+      notes: notes,
+      exercises: exercises,
       sets: sets,
     );
-    sessions.insert(0, session);
-    await _store.saveSessions(sessions);
-    await _queueSync({'type': 'workout', 'data': session.toJson()});
-    notifyListeners();
-    unawaited(syncNow());
-  }
-
-  Future<void> addMetric(String type, double value, String unit) async {
-    final metric = HealthMetric(
-        id: _uuid.v4(),
-        type: type,
-        value: value,
-        unit: unit,
-        recordedAt: DateTime.now());
-    metrics.insert(0, metric);
-    await _store.saveMetrics(metrics);
-    await _queueSync({'type': 'metric', 'data': metric.toJson()});
+    sessions = await _workoutRepo.getActiveSessions(accountId: currentAccountId);
+    final queue = await _syncRepo.getQueue(accountId: currentAccountId);
+    _updateQueueStatusMessage(queue);
     notifyListeners();
     unawaited(syncNow());
   }
 
   Future<void> updateSession(WorkoutSession updated) async {
-    final index = sessions.indexWhere((session) => session.id == updated.id);
-    if (index < 0) return;
-    sessions[index] = updated;
-    sessions.sort((a, b) => b.startedAt.compareTo(a.startedAt));
-    await _store.saveSessions(sessions);
-    await _queueSync({'type': 'workout', 'data': updated.toJson()});
+    lastError = null;
+    final saved = await _workoutRepo.updateSession(
+      accountId: currentAccountId,
+      updated: updated,
+    );
+    if (saved == null) return;
+    sessions = await _workoutRepo.getActiveSessions(accountId: currentAccountId);
+    final queue = await _syncRepo.getQueue(accountId: currentAccountId);
+    _updateQueueStatusMessage(queue);
+    notifyListeners();
+    unawaited(syncNow());
+  }
+
+  Future<void> deleteSession(String sessionId) async {
+    lastError = null;
+    final deleted = await _workoutRepo.softDeleteSession(
+      accountId: currentAccountId,
+      sessionId: sessionId,
+    );
+    if (deleted == null) return;
+    sessions = await _workoutRepo.getActiveSessions(accountId: currentAccountId);
+    final queue = await _syncRepo.getQueue(accountId: currentAccountId);
+    _updateQueueStatusMessage(queue);
+    notifyListeners();
+    unawaited(syncNow());
+  }
+
+  // --- Templates ---
+
+  Future<WorkoutTemplate> saveTemplate({
+    String? id,
+    required String name,
+    required String category,
+    String notes = '',
+    required List<WorkoutExerciseLog> exercises,
+  }) async {
+    final saved = await _workoutRepo.saveUserTemplate(
+      accountId: currentAccountId,
+      id: id,
+      name: name,
+      category: category,
+      notes: notes,
+      exercises: exercises,
+    );
+    templates = await _workoutRepo.getTemplates(accountId: currentAccountId);
+    notifyListeners();
+    return saved;
+  }
+
+  Future<void> deleteTemplate(String templateId) async {
+    await _workoutRepo.deleteUserTemplate(
+      accountId: currentAccountId,
+      templateId: templateId,
+    );
+    templates = await _workoutRepo.getTemplates(accountId: currentAccountId);
+    notifyListeners();
+  }
+
+  // --- Active Workout Engine ---
+
+  Future<ActiveWorkoutState> startWorkout({
+    required String title,
+    required String category,
+    String notes = '',
+    required List<WorkoutExerciseLog> exercises,
+    int defaultRestSeconds = 60,
+  }) async {
+    final initializedExercises = exercises.asMap().entries.map((entry) {
+      final idx = entry.key;
+      final item = entry.value;
+      final initialSets = item.sets.isNotEmpty
+          ? item.sets
+          : List<SetLog>.generate(
+              item.targetSets.clamp(1, 20),
+              (setIdx) => SetLog(
+                setId: _uuid.v4(),
+                exerciseId: item.exerciseId,
+                exerciseName: item.exerciseName,
+                setNumber: setIdx + 1,
+                weightKg: item.exerciseType == 'Bodyweight' ||
+                        item.exerciseType == 'Cardio'
+                    ? 0.0
+                    : item.targetWeightKg,
+                reps: item.targetReps,
+                durationSeconds: item.exerciseType == 'Cardio' ? 600 : null,
+                completed: false,
+              ),
+            );
+      return item.copyWith(
+        orderIndex: idx,
+        sets: initialSets,
+      );
+    }).toList();
+
+    final state = ActiveWorkoutState(
+      sessionId: _uuid.v4(),
+      accountId: currentAccountId,
+      title: title.trim().isEmpty ? 'Buổi tập mới' : title.trim(),
+      category: category,
+      startedAt: DateTime.now().toUtc(),
+      notes: notes,
+      defaultRestSeconds: defaultRestSeconds,
+      exercises: initializedExercises,
+    );
+    activeWorkout = state;
+    await _workoutRepo.saveActiveWorkout(state, accountId: currentAccountId);
+    notifyListeners();
+    return state;
+  }
+
+  Future<ActiveWorkoutState> startWorkoutFromTemplate(WorkoutTemplate template) {
+    return startWorkout(
+      title: template.name,
+      category: template.category,
+      notes: template.notes,
+      exercises: template.exercises,
+    );
+  }
+
+  Future<void> updateActiveWorkout(ActiveWorkoutState state) async {
+    activeWorkout = state;
+    await _workoutRepo.saveActiveWorkout(state, accountId: currentAccountId);
+    notifyListeners();
+  }
+
+  Future<void> addExerciseToActiveWorkout(Exercise exercise) async {
+    final current = activeWorkout;
+    if (current == null) return;
+    final defaultRest = exercise.exerciseType == 'Strength' ? 75 : 45;
+    final newLog = WorkoutExerciseLog(
+      id: _uuid.v4(),
+      exerciseId: exercise.id,
+      exerciseName: exercise.name,
+      exerciseType: exercise.exerciseType,
+      muscleGroup: exercise.muscleGroup,
+      equipment: exercise.equipment,
+      orderIndex: current.exercises.length,
+      targetSets: 3,
+      targetReps: exercise.isCardio ? 1 : 10,
+      targetWeightKg: (exercise.isCardio || exercise.isBodyweight) ? 0.0 : 10.0,
+      restSeconds: defaultRest,
+      sets: List<SetLog>.generate(
+        3,
+        (i) => SetLog(
+          setId: _uuid.v4(),
+          exerciseId: exercise.id,
+          exerciseName: exercise.name,
+          setNumber: i + 1,
+          weightKg: (exercise.isCardio || exercise.isBodyweight) ? 0.0 : 10.0,
+          reps: exercise.isCardio ? 1 : 10,
+          durationSeconds: exercise.isCardio ? 600 : null,
+          completed: false,
+        ),
+      ),
+    );
+    final updated = current.copyWith(
+      exercises: [...current.exercises, newLog],
+    );
+    await updateActiveWorkout(updated);
+  }
+
+  Future<WorkoutSession?> finishActiveWorkout({
+    WorkoutStatus status = WorkoutStatus.completed,
+    String? notesOverride,
+  }) async {
+    final current = activeWorkout;
+    if (current == null) return null;
+
+    if (status == WorkoutStatus.cancelled) {
+      await discardActiveWorkout();
+      return null;
+    }
+
+    final now = DateTime.now().toUtc();
+    final elapsedMinutes =
+        now.difference(current.startedAt).inMinutes.clamp(1, 1440);
+
+    final flattenedSets = <SetLog>[];
+    var setCounter = 1;
+    for (final ex in current.exercises) {
+      for (final s in ex.sets) {
+        if (s.completed) {
+          flattenedSets.add(
+            s.copyWith(
+              setNumber: setCounter++,
+              exerciseId: ex.exerciseId,
+              exerciseName: ex.exerciseName,
+            ),
+          );
+        }
+      }
+    }
+
+    final saved = await _workoutRepo.createSession(
+      accountId: currentAccountId,
+      sessionId: current.sessionId,
+      title: current.title,
+      category: current.category,
+      durationMinutes: elapsedMinutes,
+      startedAtOverride: current.startedAt,
+      endedAtOverride: now,
+      status: status,
+      notes: notesOverride ?? current.notes,
+      exercises: current.exercises,
+      sets: flattenedSets,
+      nowOverride: now,
+    );
+
+    activeWorkout = null;
+    await _workoutRepo.saveActiveWorkout(null, accountId: currentAccountId);
+    sessions = await _workoutRepo.getActiveSessions(accountId: currentAccountId);
+
+    if (_activePlannedWorkoutId != null &&
+        currentPlan != null &&
+        status == WorkoutStatus.completed) {
+      final targetId = _activePlannedWorkoutId!;
+      final updatedWorkouts = currentPlan!.workouts
+          .map((w) => w.id == targetId
+              ? w.copyWith(completedSessionId: saved.id, isSkipped: false)
+              : w)
+          .toList();
+      final nextPlan = await _planRepo.updatePlan(
+        accountId: currentAccountId,
+        updated: currentPlan!.copyWith(workouts: updatedWorkouts),
+      );
+      if (nextPlan != null) {
+        currentPlan = nextPlan;
+        trainingPlans =
+            await _planRepo.getAllPlans(accountId: currentAccountId);
+      }
+    }
+    _activePlannedWorkoutId = null;
+    await _refreshRecommendations();
+
+    final queue = await _syncRepo.getQueue(accountId: currentAccountId);
+    _updateQueueStatusMessage(queue);
+    notifyListeners();
+    unawaited(syncNow());
+    return saved;
+  }
+
+  Future<void> discardActiveWorkout() async {
+    activeWorkout = null;
+    _activePlannedWorkoutId = null;
+    await _workoutRepo.saveActiveWorkout(null, accountId: currentAccountId);
+    notifyListeners();
+  }
+
+  // --- Health Metrics ---
+
+  Future<void> addMetric(String type, double value, String unit) async {
+    lastError = null;
+    await _metricRepo.createMetric(
+      accountId: currentAccountId,
+      type: type,
+      value: value,
+      unit: unit,
+    );
+    metrics = await _metricRepo.getActiveMetrics(accountId: currentAccountId);
+    final queue = await _syncRepo.getQueue(accountId: currentAccountId);
+    _updateQueueStatusMessage(queue);
     notifyListeners();
     unawaited(syncNow());
   }
 
   Future<void> updateMetric(HealthMetric updated) async {
-    final index = metrics.indexWhere((metric) => metric.id == updated.id);
-    if (index < 0) return;
-    metrics[index] = updated;
-    metrics.sort((a, b) => b.recordedAt.compareTo(a.recordedAt));
-    await _store.saveMetrics(metrics);
-    await _queueSync({'type': 'metric', 'data': updated.toJson()});
+    lastError = null;
+    final saved = await _metricRepo.updateMetric(
+      accountId: currentAccountId,
+      updated: updated,
+    );
+    if (saved == null) return;
+    metrics = await _metricRepo.getActiveMetrics(accountId: currentAccountId);
+    final queue = await _syncRepo.getQueue(accountId: currentAccountId);
+    _updateQueueStatusMessage(queue);
     notifyListeners();
     unawaited(syncNow());
   }
 
+  Future<void> deleteMetric(String metricId) async {
+    lastError = null;
+    final deleted = await _metricRepo.softDeleteMetric(
+      accountId: currentAccountId,
+      metricId: metricId,
+    );
+    if (deleted == null) return;
+    metrics = await _metricRepo.getActiveMetrics(accountId: currentAccountId);
+    final queue = await _syncRepo.getQueue(accountId: currentAccountId);
+    _updateQueueStatusMessage(queue);
+    notifyListeners();
+    unawaited(syncNow());
+  }
+
+  // --- Preferences & Sync ---
+
   Future<void> updateGoal(int value) async {
     weeklyGoal = value;
-    await _store.saveWeeklyGoal(value);
+    await _prefsRepo.saveWeeklyGoal(value, accountId: currentAccountId);
     notifyListeners();
   }
 
   Future<void> updatePlannedWeekdays(List<int> days) async {
     plannedWeekdays = days.toSet().toList()..sort();
-    await _store.savePlannedWeekdays(plannedWeekdays);
+    await _prefsRepo.savePlannedWeekdays(
+      plannedWeekdays,
+      accountId: currentAccountId,
+    );
     notifyListeners();
   }
 
   Future<void> updateName(String value) async {
     userName = value.trim().isEmpty ? 'Bạn' : value.trim();
-    await _store.saveUserName(userName);
+    await _prefsRepo.saveUserName(userName, accountId: currentAccountId);
     notifyListeners();
-  }
-
-  Future<void> _queueSync(Map<String, dynamic> item) async {
-    final pending = await _store.getPendingSync();
-    pending.add(item);
-    await _store.savePendingSync(pending);
-    syncMessage = 'Có ${pending.length} mục chờ đồng bộ';
   }
 
   Future<void> syncNow() async {
@@ -156,70 +558,24 @@ class FitTrackProvider extends ChangeNotifier {
       return;
     }
     isSyncing = true;
+    syncState = SyncStateStatus.syncing;
     notifyListeners();
-    var syncedPendingItems = false;
+
     try {
-      final connection = await Connectivity().checkConnectivity();
-      if (connection.contains(ConnectivityResult.none)) {
-        syncMessage = 'Đang ngoại tuyến – dữ liệu được lưu trên máy';
-        return;
+      final summary = await _syncRepo.syncAccount(accountId: currentAccountId);
+      sessions =
+          await _workoutRepo.getActiveSessions(accountId: currentAccountId);
+      metrics = await _metricRepo.getActiveMetrics(accountId: currentAccountId);
+      syncState = summary.state;
+      syncMessage = summary.message;
+
+      if (summary.syncedAny && !kIsWeb) {
+        try {
+          await notifications.showSyncDone();
+        } catch (_) {}
       }
-
-      while (true) {
-        final pendingBatch = (await _store.getPendingSync()).take(500).toList();
-        if (pendingBatch.isEmpty) break;
-
-        await api.sync({'items': pendingBatch});
-        syncedPendingItems = true;
-        // Preserve newer edits to the same record that arrived during the request.
-        final sentSnapshots = pendingBatch.map(jsonEncode).toSet();
-        final latestQueue = await _store.getPendingSync();
-        latestQueue.removeWhere((item) => sentSnapshots.contains(jsonEncode(item)));
-        await _store.savePendingSync(latestQueue);
-      }
-
-      // Tải dữ liệu từ máy chủ và hợp nhất với bản lưu trên thiết bị.
-      final remoteWorkouts = await api.fetchWorkouts();
-      final workoutMap = {for (final item in sessions) item.id: item};
-      for (final row in remoteWorkouts) {
-        final normalized = <String, dynamic>{
-          'id': row['client_id'],
-          'title': row['title'],
-          'category': row['category'],
-          'startedAt': row['started_at'],
-          'endedAt': row['ended_at'],
-          'durationMinutes': row['duration_minutes'] ?? 0,
-          'sets': row['sets'] ?? [],
-        };
-        final item = WorkoutSession.fromJson(normalized);
-        workoutMap[item.id] = item;
-      }
-      sessions = workoutMap.values.toList()
-        ..sort((a, b) => b.startedAt.compareTo(a.startedAt));
-      await _store.saveSessions(sessions);
-
-      final remoteMetrics = await api.fetchMetrics();
-      final metricMap = {for (final item in metrics) item.id: item};
-      for (final row in remoteMetrics) {
-        final item = HealthMetric.fromJson({
-          'id': row['client_id'],
-          'type': row['type'],
-          'value': row['value'],
-          'unit': row['unit'],
-          'recordedAt': row['recorded_at'],
-        });
-        metricMap[item.id] = item;
-      }
-      metrics = metricMap.values.toList()
-        ..sort((a, b) => b.recordedAt.compareTo(a.recordedAt));
-      await _store.saveMetrics(metrics);
-
-      final remaining = await _store.getPendingSync();
-      syncMessage = remaining.isEmpty
-          ? 'Dữ liệu đã đồng bộ'
-          : 'Còn ${remaining.length} mục chờ đồng bộ';
-      if (syncedPendingItems) await notifications.showSyncDone();
     } catch (_) {
+      syncState = SyncStateStatus.failed;
       syncMessage = 'Chưa thể đồng bộ – sẽ thử lại sau';
     } finally {
       isSyncing = false;
@@ -234,7 +590,7 @@ class FitTrackProvider extends ChangeNotifier {
   Future<void> setDailyReminder(bool enabled) async {
     if (kIsWeb) return;
     reminderEnabled = enabled;
-    await _store.setReminderEnabled(enabled);
+    await _prefsRepo.setReminderEnabled(enabled, accountId: currentAccountId);
     await notifications.initialize();
     if (enabled) {
       await notifications.scheduleDailyReminder();
@@ -250,18 +606,474 @@ class FitTrackProvider extends ChangeNotifier {
     super.dispose();
   }
 
+  // --- Analytics Getters ---
+
   int get sessionsThisWeek {
-    final now = DateTime.now();
-    final start = DateTime(now.year, now.month, now.day)
-        .subtract(Duration(days: now.weekday - 1));
-    return sessions.where((s) => s.startedAt.isAfter(start)).length;
+    final start = DateTimeUtils.startOfVietnamWeek(DateTime.now());
+    return sessions.where((s) => !s.startedAt.isBefore(start)).length;
+  }
+
+  int get activeDaysThisWeek {
+    final start = DateTimeUtils.startOfVietnamWeek(DateTime.now());
+    final days = <String>{};
+    for (final s in sessions) {
+      if (!s.startedAt.isBefore(start)) {
+        final vn = DateTimeUtils.toVietnamWallClock(s.startedAt);
+        days.add('${vn.year}-${vn.month}-${vn.day}');
+      }
+    }
+    return days.length;
   }
 
   int get totalMinutes =>
       sessions.fold(0, (sum, item) => sum + item.durationMinutes);
 
+  double get totalVolume =>
+      sessions.fold(0.0, (sum, item) => sum + item.totalVolume);
+
+  int get totalSetsCount =>
+      sessions.fold(0, (sum, item) => sum + item.totalCompletedSets);
+
+  int get totalRepsCount =>
+      sessions.fold(0, (sum, item) => sum + item.totalReps);
+
+  Map<String, int> get muscleGroupFrequency {
+    final counts = <String, int>{};
+    for (final s in sessions) {
+      if (s.exercises.isNotEmpty) {
+        final seenInSession = <String>{};
+        for (final ex in s.exercises) {
+          if (ex.completedSetsCount > 0 || s.status == WorkoutStatus.completed) {
+            seenInSession.add(ex.muscleGroup);
+          }
+        }
+        for (final mg in seenInSession) {
+          counts[mg] = (counts[mg] ?? 0) + 1;
+        }
+      } else {
+        counts[s.category] = (counts[s.category] ?? 0) + 1;
+      }
+    }
+    return counts;
+  }
+
   double? get latestWeight {
     final item = metrics.where((m) => m.type == 'Cân nặng').firstOrNull;
     return item?.value;
+  }
+
+  // --- GĐ3 Smart Training Plan ---
+
+  Future<void> saveTrainingProfile(TrainingProfile profile) async {
+    trainingProfile = await _planRepo.saveProfile(
+      accountId: currentAccountId,
+      profile: profile,
+    );
+    weeklyGoal = trainingProfile!.daysPerWeek;
+    plannedWeekdays = [...trainingProfile!.availableWeekdays]..sort();
+    await _prefsRepo.saveWeeklyGoal(weeklyGoal, accountId: currentAccountId);
+    await _prefsRepo.savePlannedWeekdays(
+      plannedWeekdays,
+      accountId: currentAccountId,
+    );
+    await _refreshRecommendations();
+    final queue = await _syncRepo.getQueue(accountId: currentAccountId);
+    _updateQueueStatusMessage(queue);
+    notifyListeners();
+    unawaited(syncNow());
+  }
+
+  TrainingPlan previewGeneratedPlan({
+    required TrainingProfile profile,
+    String? customName,
+  }) {
+    return _planGenerator.generatePlan(
+      profile: profile,
+      customName: customName,
+    );
+  }
+
+  Future<TrainingPlan> generateAndActivatePlan({
+    required TrainingProfile profile,
+    String? customName,
+  }) async {
+    await saveTrainingProfile(profile);
+    final generated = _planGenerator.generatePlan(
+      profile: trainingProfile!,
+      customName: customName,
+    );
+    final saved = await _planRepo.saveNewActivePlan(
+      accountId: currentAccountId,
+      plan: generated,
+    );
+    currentPlan = saved;
+    trainingPlans = await _planRepo.getAllPlans(accountId: currentAccountId);
+    await _refreshRecommendations();
+    final queue = await _syncRepo.getQueue(accountId: currentAccountId);
+    _updateQueueStatusMessage(queue);
+    notifyListeners();
+    unawaited(syncNow());
+    return saved;
+  }
+
+  Future<void> activateGeneratedPlan(TrainingPlan plan) async {
+    final saved = await _planRepo.saveNewActivePlan(
+      accountId: currentAccountId,
+      plan: plan,
+    );
+    currentPlan = saved;
+    trainingPlans = await _planRepo.getAllPlans(accountId: currentAccountId);
+    await _refreshRecommendations();
+    notifyListeners();
+    unawaited(syncNow());
+  }
+
+  Future<void> setPlanStatus(TrainingPlanStatus status) async {
+    final plan = currentPlan;
+    if (plan == null) return;
+    final saved = await _planRepo.updatePlan(
+      accountId: currentAccountId,
+      updated: plan.copyWith(status: status),
+    );
+    if (saved != null) {
+      trainingPlans = await _planRepo.getAllPlans(accountId: currentAccountId);
+      currentPlan = await _planRepo.getCurrentPlan(accountId: currentAccountId);
+      notifyListeners();
+      unawaited(syncNow());
+    }
+  }
+
+  Future<void> updatePlannedWorkout(PlannedWorkout updated) async {
+    final plan = currentPlan;
+    if (plan == null) return;
+    final list = plan.workouts
+        .map((w) => w.id == updated.id ? updated : w)
+        .toList()
+      ..sort((a, b) => a.weekday.compareTo(b.weekday));
+    final saved = await _planRepo.updatePlan(
+      accountId: currentAccountId,
+      updated: plan.copyWith(workouts: list),
+    );
+    if (saved != null) {
+      currentPlan = saved;
+      trainingPlans = await _planRepo.getAllPlans(accountId: currentAccountId);
+      notifyListeners();
+      unawaited(syncNow());
+    }
+  }
+
+  Future<void> reschedulePlannedWorkout(
+    String plannedWorkoutId,
+    int newWeekday,
+  ) async {
+    final plan = currentPlan;
+    if (plan == null) return;
+    final target = plan.workouts.where((w) => w.id == plannedWorkoutId).firstOrNull;
+    if (target == null) return;
+    await updatePlannedWorkout(
+      target.copyWith(weekday: newWeekday.clamp(1, 7), isSkipped: false),
+    );
+  }
+
+  Future<void> skipPlannedWorkout(
+    String plannedWorkoutId, {
+    bool skipped = true,
+  }) async {
+    final plan = currentPlan;
+    if (plan == null) return;
+    final target = plan.workouts.where((w) => w.id == plannedWorkoutId).firstOrNull;
+    if (target == null) return;
+    await updatePlannedWorkout(target.copyWith(isSkipped: skipped));
+  }
+
+  Future<ActiveWorkoutState> startPlannedWorkout(PlannedWorkout pw) async {
+    _activePlannedWorkoutId = pw.id;
+    return startWorkout(
+      title: pw.title,
+      category: pw.category,
+      notes: pw.guidance,
+      exercises: pw.exercises,
+    );
+  }
+
+  PlannedWorkout? get todaysPlannedWorkout {
+    final plan = currentPlan;
+    if (plan == null || plan.status != TrainingPlanStatus.active) return null;
+    final todayWeekday = DateTimeUtils.toVietnamWallClock(DateTime.now()).weekday;
+    return plan.workouts.where((w) => w.weekday == todayWeekday).firstOrNull;
+  }
+
+  Map<String, PlannedSessionStatus> getWeeklyPlanStatuses({DateTime? now}) {
+    final plan = currentPlan;
+    if (plan == null) return const {};
+    return _adaptiveEngine.resolveWeeklyStatuses(
+      plan: plan,
+      sessions: sessions,
+      nowOverride: now,
+    );
+  }
+
+  PlanProgressSummary? getPlanProgress({DateTime? now}) {
+    final plan = currentPlan;
+    if (plan == null) return null;
+    return _adaptiveEngine.calculateProgress(
+      plan: plan,
+      sessions: sessions,
+      nowOverride: now,
+    );
+  }
+
+  Future<void> _refreshRecommendations() async {
+    if (currentPlan == null) return;
+    recommendations = _adaptiveEngine.evaluateRecommendations(
+      plan: currentPlan!,
+      profile: trainingProfile,
+      sessions: sessions,
+      existing: recommendations,
+    );
+    await _planRepo.saveRecommendations(
+      accountId: currentAccountId,
+      items: recommendations,
+    );
+  }
+
+  Future<void> applyRecommendation(PlanRecommendation rec) async {
+    final plan = currentPlan;
+    if (plan == null) return;
+
+    switch (rec.actionType) {
+      case RecommendationActionType.reduceDays:
+        if (plan.workouts.length > 2) {
+          final trimmed = [...plan.workouts]..removeLast();
+          final updated = await _planRepo.updatePlan(
+            accountId: currentAccountId,
+            updated: plan.copyWith(
+              daysPerWeek: trimmed.length,
+              workouts: trimmed,
+            ),
+          );
+          if (updated != null) currentPlan = updated;
+        }
+        break;
+      case RecommendationActionType.reduceDuration:
+      case RecommendationActionType.resumeLight:
+        final lighter = plan.workouts.map((w) {
+          final lighterExercises = w.exercises
+              .map((ex) => ex.copyWith(
+                    targetSets: (ex.targetSets - 1).clamp(1, 5),
+                  ))
+              .toList();
+          return w.copyWith(
+            estimatedMinutes: (w.estimatedMinutes * 0.75).round().clamp(15, 90),
+            exercises: lighterExercises,
+          );
+        }).toList();
+        final updated = await _planRepo.updatePlan(
+          accountId: currentAccountId,
+          updated: plan.copyWith(workouts: lighter),
+        );
+        if (updated != null) currentPlan = updated;
+        break;
+      case RecommendationActionType.shiftWeekdays:
+        final avail = [...(trainingProfile?.availableWeekdays ?? [1, 3, 5])]
+          ..sort();
+        if (avail.isNotEmpty) {
+          final shifted = <PlannedWorkout>[];
+          for (var i = 0; i < plan.workouts.length; i++) {
+            final nextDay = avail[i % avail.length];
+            shifted.add(plan.workouts[i].copyWith(weekday: nextDay));
+          }
+          shifted.sort((a, b) => a.weekday.compareTo(b.weekday));
+          final updated = await _planRepo.updatePlan(
+            accountId: currentAccountId,
+            updated: plan.copyWith(workouts: shifted),
+          );
+          if (updated != null) currentPlan = updated;
+        }
+        break;
+      case RecommendationActionType.increaseDifficulty:
+        final harder = plan.workouts.map((w) {
+          final nextEx = w.exercises.asMap().entries.map((e) {
+            if (e.key == 0 && !e.value.isCardio) {
+              return e.value.copyWith(
+                targetSets: (e.value.targetSets + 1).clamp(2, 5),
+              );
+            }
+            return e.value;
+          }).toList();
+          return w.copyWith(exercises: nextEx);
+        }).toList();
+        final updated = await _planRepo.updatePlan(
+          accountId: currentAccountId,
+          updated: plan.copyWith(workouts: harder),
+        );
+        if (updated != null) currentPlan = updated;
+        break;
+      case RecommendationActionType.none:
+        break;
+    }
+
+    recommendations = recommendations
+        .map((r) => r.id == rec.id
+            ? r.copyWith(status: RecommendationStatus.applied)
+            : r)
+        .toList();
+    await _planRepo.saveRecommendations(
+      accountId: currentAccountId,
+      items: recommendations,
+    );
+    trainingPlans = await _planRepo.getAllPlans(accountId: currentAccountId);
+    notifyListeners();
+    unawaited(syncNow());
+  }
+
+  Future<void> dismissRecommendation(String recommendationId) async {
+    recommendations = recommendations
+        .map((r) => r.id == recommendationId
+            ? r.copyWith(status: RecommendationStatus.dismissed)
+            : r)
+        .toList();
+    await _planRepo.saveRecommendations(
+      accountId: currentAccountId,
+      items: recommendations,
+    );
+    notifyListeners();
+  }
+
+  // --- GĐ4 Health, Sleep, Wellness & Recovery ---
+
+  String get todayVietnamDate => DateTimeUtils.toVietnamDateString(DateTime.now());
+
+  SleepRecord? get latestSleepRecord => sleepRecords.firstOrNull;
+
+  SleepRecord? get todaysSleepRecord {
+    final today = todayVietnamDate;
+    for (final r in sleepRecords) {
+      if (r.date == today) return r;
+    }
+    return null;
+  }
+
+  List<SleepRecord> get recentSleep7Days {
+    final cutoff = DateTimeUtils.toVietnamDateString(
+      DateTimeUtils.startOfVietnamDay(DateTime.now())
+          .subtract(const Duration(days: 6)),
+    );
+    return sleepRecords.where((r) => r.date.compareTo(cutoff) >= 0).toList();
+  }
+
+  int get averageSleepMinutes7Days {
+    final recent = recentSleep7Days;
+    if (recent.isEmpty) return 0;
+    final total = recent.fold<int>(0, (sum, r) => sum + r.durationMinutes);
+    return (total / recent.length).round();
+  }
+
+  WellnessCheckIn? get todaysCheckIn {
+    final today = todayVietnamDate;
+    for (final c in wellnessCheckIns) {
+      if (c.date == today) return c;
+    }
+    return null;
+  }
+
+  List<WellnessCheckIn> get recentCheckIns7Days {
+    final cutoff = DateTimeUtils.toVietnamDateString(
+      DateTimeUtils.startOfVietnamDay(DateTime.now())
+          .subtract(const Duration(days: 6)),
+    );
+    return wellnessCheckIns.where((c) => c.date.compareTo(cutoff) >= 0).toList();
+  }
+
+  RecoveryAssessment get todaysRecoveryAssessment {
+    return _recoveryEngine.assess(
+      date: todayVietnamDate,
+      checkIn: todaysCheckIn,
+      sleepRecord: todaysSleepRecord,
+    );
+  }
+
+  RecoveryAssessment assessCheckIn(WellnessCheckIn checkIn) {
+    SleepRecord? matchingSleep;
+    for (final r in sleepRecords) {
+      if (r.date == checkIn.date) {
+        matchingSleep = r;
+        break;
+      }
+    }
+    return _recoveryEngine.assess(
+      date: checkIn.date,
+      checkIn: checkIn,
+      sleepRecord: matchingSleep,
+    );
+  }
+
+  Future<SleepRecord> addSleepRecord({
+    required DateTime bedTime,
+    required DateTime wakeTime,
+    required int quality,
+    String? dateOverride,
+    String notes = '',
+  }) async {
+    final saved = await _sleepRepo.createRecord(
+      accountId: currentAccountId,
+      bedTime: bedTime,
+      wakeTime: wakeTime,
+      quality: quality,
+      dateOverride: dateOverride,
+      notes: notes,
+    );
+    sleepRecords = await _sleepRepo.getActiveRecords(accountId: currentAccountId);
+    final queue = await _syncRepo.getQueue(accountId: currentAccountId);
+    _updateQueueStatusMessage(queue);
+    notifyListeners();
+    unawaited(syncNow());
+    return saved;
+  }
+
+  Future<void> deleteSleepRecord(String recordId) async {
+    await _sleepRepo.softDeleteRecord(
+      accountId: currentAccountId,
+      recordId: recordId,
+    );
+    sleepRecords = await _sleepRepo.getActiveRecords(accountId: currentAccountId);
+    final queue = await _syncRepo.getQueue(accountId: currentAccountId);
+    _updateQueueStatusMessage(queue);
+    notifyListeners();
+    unawaited(syncNow());
+  }
+
+  Future<WellnessCheckIn> saveDailyCheckIn(WellnessCheckIn input) async {
+    final saved = await _wellnessRepo.upsertDailyCheckIn(
+      accountId: currentAccountId,
+      input: input,
+    );
+    wellnessCheckIns =
+        await _wellnessRepo.getActiveCheckIns(accountId: currentAccountId);
+    final queue = await _syncRepo.getQueue(accountId: currentAccountId);
+    _updateQueueStatusMessage(queue);
+    notifyListeners();
+    unawaited(syncNow());
+    return saved;
+  }
+
+  /// Starts a planned workout with optional user-confirmed intensity reduction
+  /// (never mutates the underlying [TrainingPlan]).
+  Future<ActiveWorkoutState> startPlannedWorkoutWithRecoveryAdjustment(
+    PlannedWorkout pw, {
+    bool reduceSets = false,
+  }) async {
+    _activePlannedWorkoutId = pw.id;
+    final adjustedExercises = reduceSets
+        ? pw.exercises
+            .map((e) => e.copyWith(targetSets: (e.targetSets - 1).clamp(1, 5)))
+            .toList()
+        : pw.exercises;
+    return startWorkout(
+      title: reduceSets ? '${pw.title} (Nhẹ hơn)' : pw.title,
+      category: pw.category,
+      notes: pw.guidance,
+      exercises: adjustedExercises,
+    );
   }
 }
