@@ -3,6 +3,8 @@ import 'package:provider/provider.dart';
 import '../data/exercise_seed.dart';
 import '../models/fitness_models.dart';
 import '../providers/fittrack_provider.dart';
+import '../theme/app_theme.dart';
+import '../widgets/app_widgets.dart';
 import 'exercise_detail_screen.dart';
 
 class ExerciseLibraryScreen extends StatefulWidget {
@@ -28,12 +30,14 @@ class _ExerciseLibraryScreenState extends State<ExerciseLibraryScreen> {
     super.dispose();
   }
 
-  bool get _hasActiveFilters =>
-      _query.isNotEmpty ||
-      _selectedMuscle != null ||
-      _selectedEquipment != null ||
-      _selectedLevel != null ||
-      _selectedType != null;
+  int get _activeFilterCount => [
+        _selectedMuscle,
+        _selectedEquipment,
+        _selectedLevel,
+        _selectedType,
+      ].where((e) => e != null).length;
+
+  bool get _hasActiveFilters => _query.isNotEmpty || _activeFilterCount > 0;
 
   void _clearFilters() {
     setState(() {
@@ -44,6 +48,101 @@ class _ExerciseLibraryScreenState extends State<ExerciseLibraryScreen> {
       _selectedLevel = null;
       _selectedType = null;
     });
+  }
+
+  Future<void> _openFilterSheet() async {
+    var tempMuscle = _selectedMuscle;
+    var tempEquip = _selectedEquipment;
+    var tempLevel = _selectedLevel;
+    var tempType = _selectedType;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Lọc bài tập',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          setSheetState(() {
+                            tempMuscle = null;
+                            tempEquip = null;
+                            tempLevel = null;
+                            tempType = null;
+                          });
+                        },
+                        child: const Text('Đặt lại'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  _FilterChipGroup(
+                    title: 'Nhóm cơ',
+                    options: ExerciseSeedData.muscleGroups,
+                    selected: tempMuscle,
+                    onSelect: (v) => setSheetState(() => tempMuscle = v),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  _FilterChipGroup(
+                    title: 'Dụng cụ',
+                    options: ExerciseSeedData.equipments,
+                    selected: tempEquip,
+                    onSelect: (v) => setSheetState(() => tempEquip = v),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  _FilterChipGroup(
+                    title: 'Cấp độ',
+                    options: ExerciseSeedData.levels,
+                    selected: tempLevel,
+                    onSelect: (v) => setSheetState(() => tempLevel = v),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  _FilterChipGroup(
+                    title: 'Loại bài tập',
+                    options: ExerciseSeedData.exerciseTypes,
+                    selected: tempType,
+                    onSelect: (v) => setSheetState(() => tempType = v),
+                  ),
+                  const SizedBox(height: AppSpacing.xl),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: () {
+                        setState(() {
+                          _selectedMuscle = tempMuscle;
+                          _selectedEquipment = tempEquip;
+                          _selectedLevel = tempLevel;
+                          _selectedType = tempType;
+                        });
+                        Navigator.pop(ctx);
+                      },
+                      child: const Text('Áp dụng bộ lọc'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -71,68 +170,80 @@ class _ExerciseLibraryScreenState extends State<ExerciseLibraryScreen> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-            child: TextField(
-              controller: _searchController,
-              decoration: InputDecoration(
-                hintText: 'Tìm bài tập (ví dụ: Squat, Bench Press...)',
-                prefixIcon: const Icon(Icons.search),
-                suffixIcon: _query.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.clear),
-                        onPressed: () {
-                          _searchController.clear();
-                          setState(() => _query = '');
-                        },
-                      )
-                    : null,
-              ),
-              onChanged: (value) => setState(() => _query = value),
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.lg,
+              AppSpacing.sm,
+              AppSpacing.lg,
+              AppSpacing.sm,
             ),
-          ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
             child: Row(
               children: [
-                _FilterMenuChip(
-                  label: _selectedMuscle ?? 'Nhóm cơ',
-                  selected: _selectedMuscle != null,
-                  options: ExerciseSeedData.muscleGroups,
-                  onSelected: (v) => setState(() => _selectedMuscle = v),
+                Expanded(
+                  child: TextField(
+                    controller: _searchController,
+                    decoration: InputDecoration(
+                      hintText: 'Tìm bài tập (Squat, Bench Press...)',
+                      prefixIcon: const Icon(Icons.search),
+                      suffixIcon: _query.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.clear),
+                              onPressed: () {
+                                _searchController.clear();
+                                setState(() => _query = '');
+                              },
+                            )
+                          : null,
+                    ),
+                    onChanged: (value) => setState(() => _query = value),
+                  ),
                 ),
-                const SizedBox(width: 8),
-                _FilterMenuChip(
-                  label: _selectedEquipment ?? 'Dụng cụ',
-                  selected: _selectedEquipment != null,
-                  options: ExerciseSeedData.equipments,
-                  onSelected: (v) => setState(() => _selectedEquipment = v),
-                ),
-                const SizedBox(width: 8),
-                _FilterMenuChip(
-                  label: _selectedLevel ?? 'Cấp độ',
-                  selected: _selectedLevel != null,
-                  options: ExerciseSeedData.levels,
-                  onSelected: (v) => setState(() => _selectedLevel = v),
-                ),
-                const SizedBox(width: 8),
-                _FilterMenuChip(
-                  label: _selectedType ?? 'Loại bài',
-                  selected: _selectedType != null,
-                  options: ExerciseSeedData.exerciseTypes,
-                  onSelected: (v) => setState(() => _selectedType = v),
+                const SizedBox(width: AppSpacing.sm),
+                Badge(
+                  isLabelVisible: _activeFilterCount > 0,
+                  label: Text('$_activeFilterCount'),
+                  child: IconButton.filledTonal(
+                    tooltip: 'Bộ lọc nâng cao',
+                    onPressed: _openFilterSheet,
+                    icon: const Icon(Icons.tune),
+                  ),
                 ),
               ],
             ),
           ),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.lg,
+              vertical: AppSpacing.xs,
+            ),
             child: Row(
               children: [
                 Text(
                   '${items.length} bài tập',
-                  style: const TextStyle(color: Colors.black54, fontSize: 13),
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
+                if (_activeFilterCount > 0) ...[
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      [
+                        if (_selectedMuscle != null) _selectedMuscle!,
+                        if (_selectedEquipment != null) _selectedEquipment!,
+                        if (_selectedLevel != null) _selectedLevel!,
+                        if (_selectedType != null) _selectedType!,
+                      ].join(' • '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.primary,
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -140,76 +251,84 @@ class _ExerciseLibraryScreenState extends State<ExerciseLibraryScreen> {
             child: items.isEmpty
                 ? Center(
                     child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.search_off, size: 48, color: Colors.black38),
-                          const SizedBox(height: 12),
-                          const Text('Không tìm thấy bài tập phù hợp.'),
-                          const SizedBox(height: 10),
-                          OutlinedButton(
-                            onPressed: _clearFilters,
-                            child: const Text('Xóa bộ lọc'),
-                          ),
-                        ],
+                      padding: const EdgeInsets.all(AppSpacing.xl),
+                      child: EmptyStateCard(
+                        icon: Icons.search_off,
+                        title: 'Không tìm thấy bài tập',
+                        message: 'Thử từ khóa khác hoặc xóa bộ lọc đang chọn.',
+                        actionLabel: 'Xóa bộ lọc',
+                        onAction: _clearFilters,
                       ),
                     ),
                   )
                 : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.lg,
+                      AppSpacing.xs,
+                      AppSpacing.lg,
+                      AppSpacing.xl,
+                    ),
                     itemCount: items.length,
                     itemBuilder: (context, index) {
                       final exercise = items[index];
-                      return Card(
-                        margin: const EdgeInsets.only(bottom: 10),
-                        child: ListTile(
-                          leading: CircleAvatar(
-                            backgroundColor: const Color(0xFFE4F4EC),
-                            child: Icon(
-                              exercise.isCardio
-                                  ? Icons.directions_run
-                                  : Icons.fitness_center,
-                              color: const Color(0xFF133F32),
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                        child: Card(
+                          child: ListTile(
+                            leading: CircleAvatar(
+                              backgroundColor: AppColors.successSoft,
+                              child: Icon(
+                                exercise.isCardio
+                                    ? Icons.directions_run
+                                    : Icons.fitness_center,
+                                color: AppColors.primaryDark,
+                                size: 18,
+                              ),
                             ),
-                          ),
-                          title: Text(
-                            exercise.name,
-                            style: const TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: Text(
-                            '${exercise.muscleGroup} • ${exercise.equipment} • ${exercise.level}',
-                          ),
-                          trailing: widget.selectionMode
-                              ? IconButton(
-                                  icon: const Icon(Icons.add_circle, color: Color(0xFF16A36A)),
-                                  tooltip: 'Chọn bài tập',
-                                  onPressed: () => Navigator.pop(context, exercise),
-                                )
-                              : const Icon(Icons.chevron_right),
-                          onTap: () async {
-                            if (widget.selectionMode) {
-                              final picked = await Navigator.push<Exercise>(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => ExerciseDetailScreen(
-                                    exercise: exercise,
-                                    onAddToWorkout: () {},
+                            title: Text(
+                              exercise.name,
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: Text(
+                              '${exercise.muscleGroup} • ${exercise.equipment} • ${exercise.level}',
+                            ),
+                            trailing: widget.selectionMode
+                                ? IconButton(
+                                    icon: const Icon(
+                                      Icons.add_circle,
+                                      color: AppColors.primary,
+                                    ),
+                                    tooltip: 'Chọn bài tập',
+                                    onPressed: () =>
+                                        Navigator.pop(context, exercise),
+                                  )
+                                : const Icon(Icons.chevron_right),
+                            onTap: () async {
+                              if (widget.selectionMode) {
+                                final picked = await Navigator.push<Exercise>(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => ExerciseDetailScreen(
+                                      exercise: exercise,
+                                      onAddToWorkout: () {},
+                                    ),
                                   ),
-                                ),
-                              );
-                              if (picked != null && context.mounted) {
-                                Navigator.pop(context, picked);
+                                );
+                                if (picked != null && context.mounted) {
+                                  Navigator.pop(context, picked);
+                                }
+                              } else {
+                                await Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) =>
+                                        ExerciseDetailScreen(exercise: exercise),
+                                  ),
+                                );
                               }
-                            } else {
-                              await Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => ExerciseDetailScreen(exercise: exercise),
-                                ),
-                              );
-                            }
-                          },
+                            },
+                          ),
                         ),
                       );
                     },
@@ -221,51 +340,45 @@ class _ExerciseLibraryScreenState extends State<ExerciseLibraryScreen> {
   }
 }
 
-class _FilterMenuChip extends StatelessWidget {
-  final String label;
-  final bool selected;
+class _FilterChipGroup extends StatelessWidget {
+  final String title;
   final List<String> options;
-  final ValueChanged<String?> onSelected;
+  final String? selected;
+  final ValueChanged<String?> onSelect;
 
-  const _FilterMenuChip({
-    required this.label,
-    required this.selected,
+  const _FilterChipGroup({
+    required this.title,
     required this.options,
-    required this.onSelected,
+    required this.selected,
+    required this.onSelect,
   });
 
   @override
   Widget build(BuildContext context) {
-    return PopupMenuButton<String>(
-      onSelected: (value) => onSelected(value == '__CLEAR__' ? null : value),
-      itemBuilder: (_) => [
-        if (selected)
-          const PopupMenuItem<String>(
-            value: '__CLEAR__',
-            child: Text('Tất cả (Bỏ chọn)', style: TextStyle(fontWeight: FontWeight.bold)),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: const TextStyle(
+            fontWeight: FontWeight.w700,
+            color: AppColors.textPrimary,
           ),
-        ...options.map((opt) => PopupMenuItem<String>(value: opt, child: Text(opt))),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: options.map((opt) {
+            final isSel = selected == opt;
+            return ChoiceChip(
+              label: Text(opt),
+              selected: isSel,
+              onSelected: (_) => onSelect(isSel ? null : opt),
+            );
+          }).toList(),
+        ),
       ],
-      child: Chip(
-        backgroundColor: selected ? const Color(0xFFE4F4EC) : Colors.white,
-        side: BorderSide(
-          color: selected ? const Color(0xFF16A36A) : Colors.black12,
-        ),
-        label: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              label,
-              style: TextStyle(
-                color: selected ? const Color(0xFF133F32) : Colors.black87,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
-              ),
-            ),
-            const SizedBox(width: 4),
-            const Icon(Icons.arrow_drop_down, size: 18),
-          ],
-        ),
-      ),
     );
   }
 }

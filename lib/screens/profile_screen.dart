@@ -1,9 +1,14 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart';
 import 'package:provider/provider.dart';
-import 'package:intl/intl.dart';
 import '../models/fitness_models.dart';
 import '../providers/fittrack_provider.dart';
+import '../services/auth_service.dart';
+import '../theme/app_theme.dart';
+import '../widgets/app_widgets.dart';
+import 'achievements_screen.dart';
+import 'challenges_screen.dart';
+import 'health_metrics_history_screen.dart';
+import 'notification_settings_screen.dart';
 import 'recovery_dashboard_screen.dart';
 import 'sleep_tracking_screen.dart';
 import 'wellness_checkin_screen.dart';
@@ -11,305 +16,529 @@ import 'wellness_checkin_screen.dart';
 class ProfileScreen extends StatelessWidget {
   final VoidCallback onLogout;
   const ProfileScreen({super.key, required this.onLogout});
+
+  HealthMetric? _latestOf(FitTrackProvider p, String type) {
+    for (final m in p.metrics) {
+      if (m.type == type) return m;
+    }
+    return null;
+  }
+
+  Future<void> _editName(BuildContext context, FitTrackProvider p) async {
+    final nextName = await showDialog<String>(
+      context: context,
+      builder: (_) => _SingleTextInputDialog(
+        title: 'Cập nhật tên',
+        label: 'Tên hiển thị',
+        initialValue: p.userName,
+      ),
+    );
+    if (nextName != null) {
+      await p.updateName(nextName);
+    }
+  }
+
+  Future<void> _addSingleMetric(
+    BuildContext context,
+    FitTrackProvider p, {
+    required String title,
+    required String unit,
+    String initialValue = '',
+    HealthMetric? updateTarget,
+  }) async {
+    final result = await showDialog<double>(
+      context: context,
+      builder: (_) => _MetricInputDialog(
+        title: updateTarget == null ? 'Cập nhật $title' : 'Sửa $title',
+        unit: unit,
+        metricType: title,
+        initialValue: initialValue,
+      ),
+    );
+    if (result == null) return;
+    if (updateTarget != null) {
+      await p.updateMetric(updateTarget.copyWith(value: result));
+    } else {
+      await p.addMetric(title, result, unit);
+    }
+  }
+
+  Future<void> _addBloodPressure(
+    BuildContext context,
+    FitTrackProvider p,
+  ) async {
+    final result = await showDialog<(double, double)>(
+      context: context,
+      builder: (_) => const _BloodPressureDialog(),
+    );
+    if (result == null) return;
+    await p.addMetric('Huyết áp tâm thu', result.$1, 'mmHg');
+    await p.addMetric('Huyết áp tâm trương', result.$2, 'mmHg');
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.watch<FitTrackProvider>();
-    return ListView(padding: const EdgeInsets.all(20), children: [
-      Text('Cá nhân & sức khỏe',
-          style: Theme.of(context)
-              .textTheme
-              .headlineSmall
-              ?.copyWith(fontWeight: FontWeight.bold)),
-      const SizedBox(height: 18),
-      Card(
+    AuthService? auth;
+    try {
+      auth = context.read<AuthService>();
+    } catch (_) {}
+    final email = auth?.user?['email']?.toString();
+
+    final latestWeight = _latestOf(p, 'Cân nặng');
+    final latestHeight = _latestOf(p, 'Chiều cao');
+    final latestHr = _latestOf(p, 'Nhịp tim nghỉ');
+    final latestSys = _latestOf(p, 'Huyết áp tâm thu');
+    final latestDia = _latestOf(p, 'Huyết áp tâm trương');
+    final latestSleep = p.latestSleepRecord;
+    final assessment = p.todaysRecoveryAssessment;
+
+    return ListView(
+      padding: const EdgeInsets.all(AppSpacing.lg),
+      children: [
+        const Text(
+          'Cá nhân & Sức khỏe',
+          style: TextStyle(
+            fontSize: 22,
+            fontWeight: FontWeight.w800,
+            color: AppColors.textPrimary,
+            letterSpacing: -0.4,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.md),
+
+        // A. Account Header
+        Card(
           child: ListTile(
-              leading: const CircleAvatar(child: Icon(Icons.person)),
-              title: Text(p.userName),
-              subtitle: const Text('Hồ sơ FitTrack VN'),
-              trailing: IconButton(
-                  icon: const Icon(Icons.edit_outlined),
-                  onPressed: () => _editName(context, p)))),
-      const SizedBox(height: 18),
-      Card(
-        color: const Color(0xFFE4F4EC),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.favorite_outline, color: Color(0xFF133F32)),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Phục hồi hôm nay: ${p.todaysRecoveryAssessment.status.label}',
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const RecoveryDashboardScreen(),
-                        ),
-                      );
-                    },
-                    child: const Text('Chi tiết'),
-                  ),
-                ],
+            leading: const CircleAvatar(
+              radius: 22,
+              backgroundColor: AppColors.secondary,
+              child: Icon(Icons.person, color: Colors.white),
+            ),
+            title: Text(
+              p.userName,
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+            ),
+            subtitle: Text(
+              email != null && email.isNotEmpty
+                  ? email
+                  : 'Hồ sơ tập luyện FitTrack VN',
+            ),
+            trailing: IconButton(
+              tooltip: 'Đổi tên hiển thị',
+              icon: const Icon(Icons.edit_outlined),
+              onPressed: () => _editName(context, p),
+            ),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.xl),
+
+        // B. Hồ sơ cơ thể (Cân nặng hiện tại + Chiều cao hiện tại)
+        AppSectionHeader(
+          title: 'Hồ sơ cơ thể',
+          actionLabel: 'Lịch sử cân nặng',
+          onAction: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => const HealthMetricsHistoryScreen(
+                initialTypeFilter: 'Cân nặng',
               ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: FilledButton.tonalIcon(
-                      onPressed: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const WellnessCheckInScreen(),
-                          ),
-                        );
-                      },
-                      icon: const Icon(Icons.fact_check_outlined, size: 18),
-                      label: Text(p.todaysCheckIn == null ? 'Check-in' : 'Sửa check-in'),
-                    ),
+            ),
+          ),
+        ),
+        Card(
+          child: Column(
+            children: [
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: AppColors.successSoft,
+                  child: Icon(
+                    Icons.monitor_weight_outlined,
+                    color: AppColors.primaryDark,
+                    size: 18,
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const SleepTrackingScreen(),
-                          ),
-                        );
-                      },
-                      icon: const Icon(Icons.bedtime_outlined, size: 18),
-                      label: const Text('Giấc ngủ'),
-                    ),
+                ),
+                title: Text(
+                  latestWeight == null
+                      ? 'Cân nặng: Chưa cập nhật'
+                      : 'Cân nặng: ${latestWeight.value} kg',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: const Text('Cập nhật cân nặng hiện tại của bạn'),
+                trailing: IconButton(
+                  tooltip: 'Cập nhật cân nặng',
+                  icon: const Icon(
+                    Icons.add_circle_outline,
+                    color: AppColors.primary,
                   ),
-                ],
+                  onPressed: () => _addSingleMetric(
+                    context,
+                    p,
+                    title: 'Cân nặng',
+                    unit: 'kg',
+                    initialValue:
+                        latestWeight == null ? '' : '${latestWeight.value}',
+                  ),
+                ),
+              ),
+              const Divider(),
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: AppColors.successSoft,
+                  child: Icon(
+                    Icons.height,
+                    color: AppColors.primaryDark,
+                    size: 18,
+                  ),
+                ),
+                title: Text(
+                  latestHeight == null
+                      ? 'Chiều cao: Chưa cập nhật'
+                      : 'Chiều cao: ${latestHeight.value} cm',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: const Text('Thông tin chiều cao cơ thể hiện tại'),
+                trailing: IconButton(
+                  tooltip: 'Chỉnh sửa chiều cao',
+                  icon: const Icon(Icons.edit_outlined),
+                  onPressed: () => _addSingleMetric(
+                    context,
+                    p,
+                    title: 'Chiều cao',
+                    unit: 'cm',
+                    initialValue:
+                        latestHeight == null ? '' : '${latestHeight.value}',
+                    updateTarget: latestHeight,
+                  ),
+                ),
               ),
             ],
           ),
         ),
-      ),
-      const SizedBox(height: 18),
-      const Text('Hồ sơ sức khỏe',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-      const SizedBox(height: 10),
-      _MetricEntry(
-          title: 'Cân nặng',
-          unit: 'kg',
-          onSave: (v) => p.addMetric('Cân nặng', v, 'kg')),
-      _MetricEntry(
-          title: 'Chiều cao',
-          unit: 'cm',
-          onSave: (v) => p.addMetric('Chiều cao', v, 'cm')),
-      _MetricEntry(
-          title: 'Nhịp tim nghỉ',
-          unit: 'bpm',
-          onSave: (v) => p.addMetric('Nhịp tim nghỉ', v, 'bpm')),
-      _MetricEntry(
-          title: 'Huyết áp tâm thu',
-          unit: 'mmHg',
-          onSave: (v) => p.addMetric('Huyết áp tâm thu', v, 'mmHg')),
-      _MetricEntry(
-          title: 'Huyết áp tâm trương',
-          unit: 'mmHg',
-          onSave: (v) => p.addMetric('Huyết áp tâm trương', v, 'mmHg')),
-      const SizedBox(height: 12),
-      const Text('Chỉ số đã ghi',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-      const SizedBox(height: 8),
-      if (p.metrics.isEmpty)
-        const Card(
-            child: Padding(
-          padding: EdgeInsets.all(16),
-          child: Text('Chưa ghi nhận chỉ số sức khỏe nào.'),
-        ))
-      else
-        ...p.metrics.take(10).map((metric) {
-          final sameType = p.metrics.where((m) => m.type == metric.type).toList();
-          final idx = sameType.indexWhere((m) => m.id == metric.id);
-          final prev = (idx >= 0 && idx + 1 < sameType.length)
-              ? sameType[idx + 1]
-              : null;
-          final deltaText = prev == null
-              ? ''
-              : ' (${metric.value >= prev.value ? '+' : ''}${(metric.value - prev.value).toStringAsFixed(1)} ${metric.unit})';
-          return Card(
-                child: ListTile(
-              leading: const Icon(Icons.monitor_heart_outlined),
-              title: Text('${metric.type}: ${metric.value} ${metric.unit}$deltaText'),
-              subtitle: Text(
-                  DateFormat('dd/MM/yyyy • HH:mm').format(metric.recordedAt.toLocal())),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    tooltip: 'Sửa chỉ số',
-                    icon: const Icon(Icons.edit_outlined),
-                    onPressed: () => _editMetric(context, p, metric),
-                  ),
-                  IconButton(
-                    tooltip: 'Xóa chỉ số',
-                    icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
-                    onPressed: () => _deleteMetric(context, p, metric),
-                  ),
-                ],
-              ),
-            ));
-        }),
-      const SizedBox(height: 16),
-      const Card(
-          child: Padding(
-              padding: EdgeInsets.all(16),
-              child: Text(
-                  'Lưu ý: FitTrack VN chỉ ghi nhận và hiển thị dữ liệu do bạn cung cấp, không chẩn đoán bệnh. Nếu có triệu chứng bất thường hoặc lo ngại về sức khỏe, hãy ngừng tập phù hợp và tham khảo chuyên gia y tế.'))),
-      const SizedBox(height: 18),
-      const Text('Cài đặt',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-      Card(
-          child: Column(children: [
-        SwitchListTile(
-          value: !kIsWeb && p.reminderEnabled,
-          onChanged: kIsWeb ? null : (v) => p.setDailyReminder(v),
-          secondary: const Icon(Icons.notifications_active_outlined),
-          title: const Text('Nhắc lịch tập mỗi ngày'),
-          subtitle: const Text(kIsWeb
-              ? 'Thông báo nhắc tập cần chạy ứng dụng trên điện thoại.'
-              : 'Thông báo lúc 18:00 (giờ Việt Nam)'),
+        const SizedBox(height: AppSpacing.xl),
+
+        // C. Chỉ số sức khỏe (Nhịp tim nghỉ + Huyết áp tổng hợp)
+        AppSectionHeader(
+          title: 'Chỉ số sức khỏe',
+          actionLabel: 'Lịch sử chỉ số',
+          onAction: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => const HealthMetricsHistoryScreen(),
+            ),
+          ),
         ),
-        const Divider(height: 1),
-        ListTile(
-            leading: const Icon(Icons.sync),
-            title: const Text('Đồng bộ dữ liệu'),
-            subtitle: Text(p.syncMessage),
-            trailing: p.isSyncing
-                ? const SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: CircularProgressIndicator(strokeWidth: 2))
-                : IconButton(
-                    icon: const Icon(Icons.cloud_sync),
-                    onPressed: () => p.syncNow())),
-        const Divider(height: 1),
-        const ListTile(
-            leading: Icon(Icons.language),
-            title: Text('Ngôn ngữ'),
-            subtitle: Text('Tiếng Việt')),
-      ])),
-      const SizedBox(height: 16),
-      OutlinedButton.icon(
+        Card(
+          child: Column(
+            children: [
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: AppColors.infoSoft,
+                  child: Icon(
+                    Icons.favorite_outline,
+                    color: AppColors.info,
+                    size: 18,
+                  ),
+                ),
+                title: Text(
+                  latestHr == null
+                      ? 'Nhịp tim nghỉ: Chưa có'
+                      : 'Nhịp tim nghỉ: ${latestHr.value.round()} bpm',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: const Text('Ghi nhận khi bạn tự đo lúc nghỉ ngơi'),
+                trailing: TextButton(
+                  onPressed: () => _addSingleMetric(
+                    context,
+                    p,
+                    title: 'Nhịp tim nghỉ',
+                    unit: 'bpm',
+                  ),
+                  child: const Text('Ghi nhận'),
+                ),
+              ),
+              const Divider(),
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: AppColors.infoSoft,
+                  child: Icon(
+                    Icons.monitor_heart_outlined,
+                    color: AppColors.info,
+                    size: 18,
+                  ),
+                ),
+                title: Text(
+                  (latestSys == null || latestDia == null)
+                      ? 'Huyết áp: Chưa có'
+                      : 'Huyết áp: ${latestSys.value.round()} / ${latestDia.value.round()} mmHg',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: const Text('Tâm thu / Tâm trương (tùy chọn)'),
+                trailing: TextButton(
+                  onPressed: () => _addBloodPressure(context, p),
+                  child: const Text('Ghi nhận'),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.xl),
+
+        // D. Sức khỏe & Phục hồi (Nhóm điều hướng rõ chức năng)
+        const AppSectionHeader(title: 'Sức khỏe & Phục hồi'),
+        Card(
+          child: Column(
+            children: [
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: AppColors.infoSoft,
+                  child: Icon(Icons.bedtime_outlined, color: AppColors.info),
+                ),
+                title: const Text(
+                  'Theo dõi giấc ngủ',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(
+                  latestSleep == null
+                      ? 'Ghi nhận giờ đi ngủ, thức dậy và chất lượng giấc ngủ'
+                      : 'Gần nhất: ${(latestSleep.durationMinutes / 60).toStringAsFixed(1)} giờ • Chất lượng ${latestSleep.quality}/5',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const SleepTrackingScreen(),
+                  ),
+                ),
+              ),
+              const Divider(),
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: AppColors.successSoft,
+                  child: Icon(
+                    Icons.fact_check_outlined,
+                    color: AppColors.primaryDark,
+                  ),
+                ),
+                title: const Text(
+                  'Daily Wellness Check-in',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(
+                  p.todaysCheckIn == null
+                      ? 'Đánh giá mệt mỏi, đau nhức cơ trước khi tập hôm nay'
+                      : 'Đã check-in hôm nay • Chạm để xem hoặc cập nhật',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const WellnessCheckInScreen(),
+                  ),
+                ),
+              ),
+              const Divider(),
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: AppColors.successSoft,
+                  child: Icon(
+                    Icons.health_and_safety_outlined,
+                    color: AppColors.primaryDark,
+                  ),
+                ),
+                title: const Text(
+                  'Bảng điều khiển Phục hồi',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(
+                  'Hôm nay: ${assessment.status.label} • Xem lý do & xu hướng 7 ngày',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const RecoveryDashboardScreen(),
+                  ),
+                ),
+              ),
+              const Divider(),
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: AppColors.background,
+                  child: Icon(Icons.history, color: AppColors.textSecondary),
+                ),
+                title: const Text(
+                  'Lịch sử chỉ số sức khỏe',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(
+                  'Xem, chỉnh sửa hoặc xóa ${p.metrics.length} bản ghi đã lưu',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const HealthMetricsHistoryScreen(),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.lg),
+        const Card(
+          color: AppColors.surfaceAlt,
+          child: Padding(
+            padding: EdgeInsets.all(AppSpacing.md),
+            child: Text(
+              'Lưu ý: FitTrack VN chỉ ghi nhận và tổng hợp dữ liệu bạn tự cung cấp, không thay thế tư vấn hoặc chẩn đoán y tế.',
+              style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+            ),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.xl),
+
+        // E. Cài đặt & Tài khoản
+        const AppSectionHeader(title: 'Thành tích & Cài đặt'),
+        Card(
+          child: Column(
+            children: [
+              ListTile(
+                leading: const Icon(Icons.emoji_events_outlined),
+                title: const Text('Thành tích & Huy hiệu'),
+                subtitle: Text(
+                  'Level ${p.gamificationState.profile.currentLevel} · ${p.gamificationState.profile.totalXp} XP · ${p.gamificationState.profile.totalAchievements} huy hiệu',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const AchievementsScreen(),
+                  ),
+                ),
+              ),
+              const Divider(),
+              ListTile(
+                leading: const Icon(Icons.flag_outlined),
+                title: const Text('Thử thách tuần'),
+                subtitle: const Text('Tham gia mục tiêu ngắn hạn để nhận thêm XP'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const ChallengesScreen(),
+                  ),
+                ),
+              ),
+              const Divider(),
+              ListTile(
+                leading: const Icon(Icons.notifications_active_outlined),
+                title: const Text('Cài đặt thông báo thông minh'),
+                subtitle: Text(
+                  p.notificationPrefs.masterEnabled
+                      ? 'Đang bật · Giới hạn ${p.notificationPrefs.dailyLimit}/ngày'
+                      : 'Đang tắt · Tùy chỉnh nhắc tập, ngủ và giờ yên tĩnh',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const NotificationSettingsScreen(),
+                  ),
+                ),
+              ),
+              const Divider(),
+              ListTile(
+                leading: const Icon(Icons.sync),
+                title: const Text('Đồng bộ dữ liệu'),
+                subtitle: Text(p.syncMessage),
+                trailing: p.isSyncing
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : IconButton(
+                        tooltip: 'Đồng bộ ngay',
+                        icon: const Icon(Icons.cloud_sync_outlined),
+                        onPressed: () => p.syncNow(),
+                      ),
+              ),
+              const Divider(),
+              const ListTile(
+                leading: Icon(Icons.language),
+                title: Text('Ngôn ngữ'),
+                subtitle: Text('Tiếng Việt'),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.lg),
+        OutlinedButton.icon(
           onPressed: onLogout,
-          icon: const Icon(Icons.logout),
-          label: const Text('Đăng xuất')),
-      const SizedBox(height: 10),
-      const Text(
-          'Phiên bản 1.1.0 • Dữ liệu tập luyện được lưu trên thiết bị trước khi đồng bộ.',
+          icon: const Icon(Icons.logout, color: AppColors.error),
+          label: const Text(
+            'Đăng xuất',
+            style: TextStyle(color: AppColors.error),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        const Text(
+          'Phiên bản 1.1.0 • Dữ liệu lưu trên thiết bị trước khi đồng bộ.',
           textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 12, color: Colors.black54)),
-    ]);
-  }
-
-  Future<void> _editName(BuildContext context, FitTrackProvider p) async {
-    final c = TextEditingController(text: p.userName);
-    await showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-                title: const Text('Cập nhật tên'),
-                content: TextField(
-                    controller: c,
-                    decoration:
-                        const InputDecoration(labelText: 'Tên hiển thị')),
-                actions: [
-                  TextButton(
-                      onPressed: () => Navigator.pop(ctx),
-                      child: const Text('Hủy')),
-                  FilledButton(
-                      onPressed: () async {
-                        await p.updateName(c.text);
-                        if (ctx.mounted) Navigator.pop(ctx);
-                      },
-                      child: const Text('Lưu'))
-                ]));
-    c.dispose();
-  }
-
-  Future<void> _editMetric(
-      BuildContext context, FitTrackProvider p, HealthMetric metric) async {
-    final value = await showDialog<double>(
-      context: context,
-      builder: (_) => _MetricInputDialog(
-        title: 'Sửa ${metric.type.toLowerCase()}',
-        unit: metric.unit,
-        metricType: metric.type,
-        initialValue: '${metric.value}',
-      ),
+          style: TextStyle(fontSize: 12, color: AppColors.textMuted),
+        ),
+      ],
     );
-    if (value != null) {
-      await p.updateMetric(metric.copyWith(value: value));
-    }
-  }
-
-  Future<void> _deleteMetric(
-    BuildContext context,
-    FitTrackProvider p,
-    HealthMetric metric,
-  ) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Xóa chỉ số sức khỏe?'),
-        content: Text('Xóa ${metric.type}: ${metric.value} ${metric.unit}?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Hủy'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.red),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Xóa'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed == true) {
-      await p.deleteMetric(metric.id);
-    }
   }
 }
 
-class _MetricEntry extends StatelessWidget {
-  final String title, unit;
-  final Future<void> Function(double) onSave;
-  const _MetricEntry(
-      {required this.title, required this.unit, required this.onSave});
+class _SingleTextInputDialog extends StatefulWidget {
+  final String title;
+  final String label;
+  final String initialValue;
+
+  const _SingleTextInputDialog({
+    required this.title,
+    required this.label,
+    required this.initialValue,
+  });
+
   @override
-  Widget build(BuildContext context) => Card(
-      child: ListTile(
-          title: Text(title),
-          subtitle: Text('Nhập giá trị ($unit)'),
-          trailing: IconButton(
-              icon: const Icon(Icons.add_circle_outline,
-                  color: Color(0xFF16A36A)),
-              onPressed: () async {
-                final result = await showDialog<double>(
-                  context: context,
-                  builder: (_) => _MetricInputDialog(
-                    title: 'Thêm $title',
-                    unit: unit,
-                    metricType: title,
-                  ),
-                );
-                if (result != null) await onSave(result);
-              })));
+  State<_SingleTextInputDialog> createState() => _SingleTextInputDialogState();
+}
+
+class _SingleTextInputDialogState extends State<_SingleTextInputDialog> {
+  late final TextEditingController _controller =
+      TextEditingController(text: widget.initialValue);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        decoration: InputDecoration(labelText: widget.label),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Hủy'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _controller.text),
+          child: const Text('Lưu'),
+        ),
+      ],
+    );
+  }
 }
 
 class _MetricInputDialog extends StatefulWidget {
@@ -331,13 +560,8 @@ class _MetricInputDialog extends StatefulWidget {
 
 class _MetricInputDialogState extends State<_MetricInputDialog> {
   final _formKey = GlobalKey<FormState>();
-  late final TextEditingController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController(text: widget.initialValue);
-  }
+  late final TextEditingController _controller =
+      TextEditingController(text: widget.initialValue);
 
   @override
   void dispose() {
@@ -370,6 +594,74 @@ class _MetricInputDialogState extends State<_MetricInputDialog> {
             final v = double.tryParse(_controller.text.replaceAll(',', '.'));
             if (v != null && v > 0) {
               Navigator.pop(context, v);
+            }
+          },
+          child: const Text('Lưu'),
+        ),
+      ],
+    );
+  }
+}
+
+class _BloodPressureDialog extends StatefulWidget {
+  const _BloodPressureDialog();
+
+  @override
+  State<_BloodPressureDialog> createState() => _BloodPressureDialogState();
+}
+
+class _BloodPressureDialogState extends State<_BloodPressureDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _sysCtrl = TextEditingController();
+  final _diaCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _sysCtrl.dispose();
+    _diaCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Ghi nhận huyết áp'),
+      content: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextFormField(
+              controller: _sysCtrl,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              decoration:
+                  const InputDecoration(labelText: 'Tâm thu (mmHg, vd 120)'),
+              validator: (v) => _metricValueError(v, 'Huyết áp tâm thu'),
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _diaCtrl,
+              keyboardType: TextInputType.number,
+              decoration:
+                  const InputDecoration(labelText: 'Tâm trương (mmHg, vd 80)'),
+              validator: (v) => _metricValueError(v, 'Huyết áp tâm trương'),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Hủy'),
+        ),
+        FilledButton(
+          onPressed: () {
+            if (!_formKey.currentState!.validate()) return;
+            final sys = double.tryParse(_sysCtrl.text.replaceAll(',', '.'));
+            final dia = double.tryParse(_diaCtrl.text.replaceAll(',', '.'));
+            if (sys != null && dia != null) {
+              Navigator.pop(context, (sys, dia));
             }
           },
           child: const Text('Lưu'),

@@ -4,7 +4,9 @@ import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 import '../core/date_time_utils.dart';
 import '../data/local_store.dart';
+import '../models/assistant_models.dart';
 import '../models/fitness_models.dart';
+import '../models/gamification_models.dart';
 import '../models/recovery_models.dart';
 import '../models/sync_models.dart';
 import '../models/training_plan_models.dart';
@@ -18,8 +20,13 @@ import '../repositories/wellness_repository.dart';
 import '../repositories/workout_repository.dart';
 import '../services/adaptive_plan_engine.dart';
 import '../services/api_service.dart';
+import '../services/fittrack_assistant_engine.dart';
+import '../services/gamification_engine.dart';
 import '../services/notification_service.dart';
+import '../services/progress_analytics_service.dart';
+import '../services/progress_insight_engine.dart';
 import '../services/recovery_engine.dart';
+import '../services/smart_notification_service.dart';
 import '../services/smart_plan_generator.dart';
 
 class FitTrackProvider extends ChangeNotifier {
@@ -37,6 +44,24 @@ class FitTrackProvider extends ChangeNotifier {
   final SleepRepository _sleepRepo;
   final WellnessRepository _wellnessRepo;
   final RecoveryEngine _recoveryEngine;
+  final ProgressAnalyticsService progressAnalytics =
+      const ProgressAnalyticsService();
+  final ProgressInsightEngine _insightEngine = const ProgressInsightEngine();
+  final AssistantContextBuilder _assistantContextBuilder =
+      AssistantContextBuilder();
+  final FitTrackAssistantEngine _assistantEngine =
+      const FitTrackAssistantEngine();
+  final GamificationEngine _gamificationEngine = const GamificationEngine();
+  final SmartNotificationRuleEngine _notificationRuleEngine =
+      const SmartNotificationRuleEngine();
+  late final SmartNotificationService smartNotifications =
+      SmartNotificationService(native: notifications);
+  List<ProgressInsight>? _cachedInsights;
+  List<AssistantMessage> assistantMessages = [];
+  GamificationState gamificationState = GamificationState.empty();
+  NotificationPreferences notificationPrefs = const NotificationPreferences();
+  List<NotificationHistoryEntry> notificationHistory = [];
+  GamificationReconcileResult? lastGamificationHighlight;
   final Stream<List<ConnectivityResult>>? _connectivityStream;
   final Uuid _uuid = const Uuid();
 
@@ -154,6 +179,15 @@ class FitTrackProvider extends ChangeNotifier {
     sleepRecords = await _sleepRepo.getActiveRecords(accountId: currentAccountId);
     wellnessCheckIns =
         await _wellnessRepo.getActiveCheckIns(accountId: currentAccountId);
+    assistantMessages =
+        await _store.getAssistantMessages(accountId: currentAccountId);
+    gamificationState =
+        await _store.getGamificationState(accountId: currentAccountId);
+    notificationPrefs =
+        await _store.getNotificationPreferences(accountId: currentAccountId);
+    notificationHistory =
+        await _store.getNotificationHistory(accountId: currentAccountId);
+    await _reconcileGamification(recordHighlight: false);
     recommendations =
         await _planRepo.getRecommendations(accountId: currentAccountId);
     if (currentPlan != null) {
@@ -231,6 +265,7 @@ class FitTrackProvider extends ChangeNotifier {
     sessions = await _workoutRepo.getActiveSessions(accountId: currentAccountId);
     final queue = await _syncRepo.getQueue(accountId: currentAccountId);
     _updateQueueStatusMessage(queue);
+    await _reconcileGamification(recordHighlight: true);
     notifyListeners();
     unawaited(syncNow());
   }
@@ -245,6 +280,7 @@ class FitTrackProvider extends ChangeNotifier {
     sessions = await _workoutRepo.getActiveSessions(accountId: currentAccountId);
     final queue = await _syncRepo.getQueue(accountId: currentAccountId);
     _updateQueueStatusMessage(queue);
+    await _reconcileGamification(recordHighlight: false);
     notifyListeners();
     unawaited(syncNow());
   }
@@ -259,6 +295,7 @@ class FitTrackProvider extends ChangeNotifier {
     sessions = await _workoutRepo.getActiveSessions(accountId: currentAccountId);
     final queue = await _syncRepo.getQueue(accountId: currentAccountId);
     _updateQueueStatusMessage(queue);
+    await _reconcileGamification(recordHighlight: false);
     notifyListeners();
     unawaited(syncNow());
   }
@@ -468,6 +505,10 @@ class FitTrackProvider extends ChangeNotifier {
       }
     }
     _activePlannedWorkoutId = null;
+    await _reconcileGamification(recordHighlight: status == WorkoutStatus.completed);
+    if (status == WorkoutStatus.completed) {
+      await _notifyWorkoutCompleted(saved);
+    }
     await _refreshRecommendations();
 
     final queue = await _syncRepo.getQueue(accountId: currentAccountId);
@@ -534,6 +575,7 @@ class FitTrackProvider extends ChangeNotifier {
   Future<void> updateGoal(int value) async {
     weeklyGoal = value;
     await _prefsRepo.saveWeeklyGoal(value, accountId: currentAccountId);
+    await _reconcileGamification(recordHighlight: false);
     notifyListeners();
   }
 
@@ -568,6 +610,7 @@ class FitTrackProvider extends ChangeNotifier {
       metrics = await _metricRepo.getActiveMetrics(accountId: currentAccountId);
       syncState = summary.state;
       syncMessage = summary.message;
+      await _reconcileGamification(recordHighlight: false);
 
       if (summary.syncedAny && !kIsWeb) {
         try {
@@ -601,6 +644,12 @@ class FitTrackProvider extends ChangeNotifier {
   }
 
   @override
+  void notifyListeners() {
+    _cachedInsights = null;
+    super.notifyListeners();
+  }
+
+  @override
   void dispose() {
     _connectivitySubscription?.cancel();
     super.dispose();
@@ -608,15 +657,22 @@ class FitTrackProvider extends ChangeNotifier {
 
   // --- Analytics Getters ---
 
+  RecoveryEngine get recoveryEngine => _recoveryEngine;
+
+  List<WorkoutSession> get completedSessions =>
+      progressAnalytics.completedSessions(sessions);
+
+  int get completedSessionsCount => completedSessions.length;
+
   int get sessionsThisWeek {
     final start = DateTimeUtils.startOfVietnamWeek(DateTime.now());
-    return sessions.where((s) => !s.startedAt.isBefore(start)).length;
+    return completedSessions.where((s) => !s.startedAt.isBefore(start)).length;
   }
 
   int get activeDaysThisWeek {
     final start = DateTimeUtils.startOfVietnamWeek(DateTime.now());
     final days = <String>{};
-    for (final s in sessions) {
+    for (final s in completedSessions) {
       if (!s.startedAt.isBefore(start)) {
         final vn = DateTimeUtils.toVietnamWallClock(s.startedAt);
         days.add('${vn.year}-${vn.month}-${vn.day}');
@@ -626,35 +682,28 @@ class FitTrackProvider extends ChangeNotifier {
   }
 
   int get totalMinutes =>
-      sessions.fold(0, (sum, item) => sum + item.durationMinutes);
+      completedSessions.fold(0, (sum, item) => sum + item.durationMinutes);
 
   double get totalVolume =>
-      sessions.fold(0.0, (sum, item) => sum + item.totalVolume);
+      completedSessions.fold(0.0, (sum, item) => sum + item.totalVolume);
 
   int get totalSetsCount =>
-      sessions.fold(0, (sum, item) => sum + item.totalCompletedSets);
+      completedSessions.fold(0, (sum, item) => sum + item.totalCompletedSets);
 
   int get totalRepsCount =>
-      sessions.fold(0, (sum, item) => sum + item.totalReps);
+      completedSessions.fold(0, (sum, item) => sum + item.totalReps);
 
-  Map<String, int> get muscleGroupFrequency {
-    final counts = <String, int>{};
-    for (final s in sessions) {
-      if (s.exercises.isNotEmpty) {
-        final seenInSession = <String>{};
-        for (final ex in s.exercises) {
-          if (ex.completedSetsCount > 0 || s.status == WorkoutStatus.completed) {
-            seenInSession.add(ex.muscleGroup);
-          }
-        }
-        for (final mg in seenInSession) {
-          counts[mg] = (counts[mg] ?? 0) + 1;
-        }
-      } else {
-        counts[s.category] = (counts[s.category] ?? 0) + 1;
-      }
-    }
-    return counts;
+  Map<String, int> get muscleGroupFrequency =>
+      progressAnalytics.muscleGroupFrequency(sessions);
+
+  List<ProgressInsight> get progressInsights {
+    return _cachedInsights ??= _insightEngine.generate(
+      sessions: sessions,
+      metrics: metrics,
+      sleepRecords: sleepRecords,
+      checkIns: wellnessCheckIns,
+      weeklyGoal: weeklyGoal,
+    );
   }
 
   double? get latestWeight {
@@ -1026,6 +1075,7 @@ class FitTrackProvider extends ChangeNotifier {
     sleepRecords = await _sleepRepo.getActiveRecords(accountId: currentAccountId);
     final queue = await _syncRepo.getQueue(accountId: currentAccountId);
     _updateQueueStatusMessage(queue);
+    await _reconcileGamification(recordHighlight: true);
     notifyListeners();
     unawaited(syncNow());
     return saved;
@@ -1039,6 +1089,7 @@ class FitTrackProvider extends ChangeNotifier {
     sleepRecords = await _sleepRepo.getActiveRecords(accountId: currentAccountId);
     final queue = await _syncRepo.getQueue(accountId: currentAccountId);
     _updateQueueStatusMessage(queue);
+    await _reconcileGamification(recordHighlight: false);
     notifyListeners();
     unawaited(syncNow());
   }
@@ -1052,6 +1103,7 @@ class FitTrackProvider extends ChangeNotifier {
         await _wellnessRepo.getActiveCheckIns(accountId: currentAccountId);
     final queue = await _syncRepo.getQueue(accountId: currentAccountId);
     _updateQueueStatusMessage(queue);
+    await _reconcileGamification(recordHighlight: false);
     notifyListeners();
     unawaited(syncNow());
     return saved;
@@ -1075,5 +1127,204 @@ class FitTrackProvider extends ChangeNotifier {
       notes: pw.guidance,
       exercises: adjustedExercises,
     );
+  }
+
+  // --- GĐ6 FitTrack Assistant ---
+
+  AssistantUserContext buildAssistantContext({DateTime? nowOverride}) {
+    return _assistantContextBuilder.build(
+      accountId: currentAccountId,
+      trainingProfile: trainingProfile,
+      currentPlan: currentPlan,
+      activeWorkout: activeWorkout,
+      sessions: sessions,
+      metrics: metrics,
+      sleepRecords: sleepRecords,
+      wellnessCheckIns: wellnessCheckIns,
+      exercises: exercises,
+      weeklyGoal: weeklyGoal,
+      gamification: gamificationState,
+      nowOverride: nowOverride,
+    );
+  }
+
+  List<String> getAssistantSuggestedQuestions({String? currentScreen}) {
+    return _assistantEngine.buildSuggestedQuestions(
+      buildAssistantContext(),
+      currentScreen: currentScreen,
+    );
+  }
+
+  Future<AssistantMessage> sendAssistantMessage(
+    String query, {
+    DateTime? nowOverride,
+  }) async {
+    final trimmed = query.trim();
+    final now = (nowOverride ?? DateTime.now()).toUtc();
+    final userMsg = AssistantMessage(
+      id: const Uuid().v4(),
+      role: AssistantMessageRole.user,
+      content: trimmed,
+      timestamp: now,
+    );
+    final ctx = buildAssistantContext(nowOverride: nowOverride);
+    final response = _assistantEngine.respond(
+      trimmed,
+      ctx,
+      nowOverride: nowOverride,
+    );
+    final assistantMsg = AssistantMessage(
+      id: const Uuid().v4(),
+      role: AssistantMessageRole.assistant,
+      content: response.text,
+      timestamp: now.add(const Duration(milliseconds: 1)),
+      intent: response.intent,
+      title: response.title,
+      reason: response.reason,
+      evidence: response.evidence,
+      suggestions: response.suggestions,
+      actions: response.actions,
+      isSafetyBlocked: response.isSafetyBlocked,
+    );
+
+    assistantMessages = [...assistantMessages, userMsg, assistantMsg];
+    await _store.saveAssistantMessages(
+      assistantMessages,
+      accountId: currentAccountId,
+    );
+    notifyListeners();
+    return assistantMsg;
+  }
+
+  Future<void> clearAssistantHistory() async {
+    assistantMessages = [];
+    await _store.clearAssistantMessages(accountId: currentAccountId);
+    notifyListeners();
+  }
+
+  // --- GĐ7 Gamification & Smart Notifications ---
+
+  List<AchievementProgress> get achievementProgressList {
+    return _gamificationEngine.buildAchievementProgressList(
+      unlockedMap: gamificationState.unlockedAchievements,
+      completedSessions: completedSessions,
+      longestStreak: gamificationState.profile.longestStreak,
+      personalRecordsCount: gamificationState.personalRecords.length,
+    );
+  }
+
+  void clearGamificationHighlight() {
+    lastGamificationHighlight = null;
+    notifyListeners();
+  }
+
+  Future<void> _reconcileGamification({bool recordHighlight = false}) async {
+    final result = _gamificationEngine.reconcile(
+      currentState: gamificationState,
+      sessions: sessions,
+      sleepRecords: sleepRecords,
+      checkIns: wellnessCheckIns,
+      weeklyGoal: weeklyGoal,
+    );
+    gamificationState = result.state;
+    if (recordHighlight && result.hasHighlights) {
+      lastGamificationHighlight = result;
+    }
+    await _store.saveGamificationState(
+      gamificationState,
+      accountId: currentAccountId,
+    );
+    await smartNotifications.syncSchedules(buildNotificationContext());
+  }
+
+  Future<void> joinChallenge(String challengeId) async {
+    gamificationState =
+        _gamificationEngine.joinChallenge(gamificationState, challengeId);
+    await _reconcileGamification(recordHighlight: true);
+    notifyListeners();
+  }
+
+  Future<void> leaveChallenge(String challengeId) async {
+    gamificationState =
+        _gamificationEngine.leaveChallenge(gamificationState, challengeId);
+    await _store.saveGamificationState(
+      gamificationState,
+      accountId: currentAccountId,
+    );
+    notifyListeners();
+  }
+
+  NotificationContext buildNotificationContext() {
+    final todayStr = DateTimeUtils.toVietnamDateString(DateTime.now());
+    final completedToday = completedSessions.any(
+      (s) => DateTimeUtils.toVietnamDateString(s.startedAt) == todayStr,
+    );
+    final activeChallenges = gamificationState.challenges
+        .where((c) => c.status == ChallengeStatus.active)
+        .toList();
+    return NotificationContext(
+      todaySchedule: todaysPlannedWorkout,
+      completedToday: completedToday,
+      weeklyGoal: weeklyGoal,
+      weeklyProgress: sessionsThisWeek,
+      activeChallenges: activeChallenges,
+      hasSleepToday: sleepRecords.any((r) => !r.isDeleted && r.date == todayStr),
+      hasCheckInToday:
+          wellnessCheckIns.any((c) => !c.isDeleted && c.date == todayStr),
+      recoveryStatus: todaysRecoveryAssessment.status,
+      lastWorkoutAt:
+          completedSessions.isNotEmpty ? completedSessions.first.startedAt : null,
+      preferences: notificationPrefs,
+      history: notificationHistory,
+      platformSupported: smartNotifications.isSupportedPlatform,
+    );
+  }
+
+  Future<void> _notifyWorkoutCompleted(WorkoutSession session) async {
+    final decision = _notificationRuleEngine.evaluateWorkoutCompletion(
+      buildNotificationContext(),
+      sessionId: session.id,
+      sessionTitle: session.title,
+    );
+    if (decision == null) return;
+    notificationHistory = await smartNotifications.dispatchDecisions(
+      [decision],
+      notificationHistory,
+    );
+    await _store.saveNotificationHistory(
+      notificationHistory,
+      accountId: currentAccountId,
+    );
+  }
+
+  Future<void> updateNotificationPreferences(
+    NotificationPreferences next, {
+    bool requestNativePermission = false,
+  }) async {
+    var updated = next;
+    if (requestNativePermission && next.masterEnabled) {
+      final granted = await smartNotifications.requestPermission();
+      updated = next.copyWith(permissionGranted: granted);
+    }
+    notificationPrefs = updated;
+    await _store.saveNotificationPreferences(
+      notificationPrefs,
+      accountId: currentAccountId,
+    );
+    await smartNotifications.syncSchedules(buildNotificationContext());
+    notifyListeners();
+  }
+
+  Future<bool> sendTestNotification() async {
+    final ok = await smartNotifications.sendTestNotification(notificationPrefs);
+    if (ok && !notificationPrefs.permissionGranted) {
+      notificationPrefs = notificationPrefs.copyWith(permissionGranted: true);
+      await _store.saveNotificationPreferences(
+        notificationPrefs,
+        accountId: currentAccountId,
+      );
+      notifyListeners();
+    }
+    return ok;
   }
 }

@@ -26,37 +26,57 @@ class _AppShellState extends State<AppShell> {
   @override
   Widget build(BuildContext context) {
     final pages = [
-      HomeScreen(onStartWorkout: _startWorkout),
+      HomeScreen(
+        onStartWorkout: _startWorkout,
+        onSelectTab: (i) => setState(() => index = i),
+      ),
       WorkoutScreen(initialCategory: selectedActivity),
       const CalendarScreen(),
-      const ProgressScreen(),
+      ProgressScreen(
+        onSelectTab: (i) => setState(() => index = i),
+      ),
       ProfileScreen(onLogout: widget.onLogout),
     ];
+
     return Scaffold(
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1000),
+            constraints: const BoxConstraints(maxWidth: 1040),
             child: IndexedStack(index: index, children: pages),
           ),
         ),
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: index,
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         onDestinationSelected: (value) => setState(() => index = value),
         destinations: const [
           NavigationDestination(
-              icon: Icon(Icons.home_outlined),
-              selectedIcon: Icon(Icons.home),
-              label: 'Trang chủ'),
+            icon: Icon(Icons.home_outlined),
+            selectedIcon: Icon(Icons.home_rounded),
+            label: 'Trang chủ',
+          ),
           NavigationDestination(
-              icon: Icon(Icons.fitness_center), label: 'Tập luyện'),
+            icon: Icon(Icons.fitness_center_outlined),
+            selectedIcon: Icon(Icons.fitness_center),
+            label: 'Tập luyện',
+          ),
           NavigationDestination(
-              icon: Icon(Icons.calendar_month_outlined), label: 'Lịch tập'),
+            icon: Icon(Icons.calendar_month_outlined),
+            selectedIcon: Icon(Icons.calendar_month),
+            label: 'Lịch tập',
+          ),
           NavigationDestination(
-              icon: Icon(Icons.insights_outlined), label: 'Tiến bộ'),
+            icon: Icon(Icons.insights_outlined),
+            selectedIcon: Icon(Icons.insights),
+            label: 'Tiến độ',
+          ),
           NavigationDestination(
-              icon: Icon(Icons.person_outline), label: 'Cá nhân'),
+            icon: Icon(Icons.person_outline),
+            selectedIcon: Icon(Icons.person),
+            label: 'Cá nhân',
+          ),
         ],
       ),
     );

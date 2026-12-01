@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/fitness_models.dart';
+import '../theme/app_theme.dart';
+import '../widgets/app_widgets.dart';
 
 class ExerciseDetailScreen extends StatelessWidget {
   final Exercise exercise;
@@ -26,115 +28,128 @@ class ExerciseDetailScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(title: Text(exercise.name)),
       body: ListView(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.all(AppSpacing.lg),
         children: [
           Container(
-            height: 160,
+            padding: const EdgeInsets.all(AppSpacing.xl),
             decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [Color(0xFF133F32), Color(0xFF16A36A)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              borderRadius: BorderRadius.circular(20),
+              color: AppColors.secondary,
+              borderRadius: BorderRadius.circular(AppRadius.xl),
             ),
             child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(
-                  _iconForType(exercise.exerciseType),
-                  size: 56,
-                  color: Colors.white,
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  exercise.englishName.isNotEmpty
-                      ? exercise.englishName
-                      : exercise.muscleGroup,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
+                CircleAvatar(
+                  radius: 30,
+                  backgroundColor: Colors.white12,
+                  child: Icon(
+                    _iconForType(exercise.exerciseType),
+                    size: 32,
+                    color: AppColors.accent,
                   ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: AppSpacing.md),
                 Text(
-                  '${exercise.muscleGroup} • ${exercise.equipment}',
-                  style: const TextStyle(color: Colors.white70, fontSize: 13),
+                  exercise.name,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                if (exercise.englishName.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    exercise.englishName,
+                    style: const TextStyle(color: Colors.white70, fontSize: 13),
+                  ),
+                ],
+                const SizedBox(height: AppSpacing.md),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    StatusBadge(
+                      label: exercise.muscleGroup,
+                      backgroundColor: Colors.white12,
+                      foregroundColor: Colors.white,
+                    ),
+                    StatusBadge(
+                      label: exercise.equipment,
+                      backgroundColor: Colors.white12,
+                      foregroundColor: Colors.white,
+                    ),
+                    StatusBadge(
+                      label: exercise.level,
+                      backgroundColor: Colors.white12,
+                      foregroundColor: AppColors.accent,
+                    ),
+                  ],
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 16),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              Chip(
-                avatar: const Icon(Icons.bolt, size: 16),
-                label: Text(exercise.level),
-              ),
-              Chip(
-                avatar: const Icon(Icons.category_outlined, size: 16),
-                label: Text(exercise.exerciseType),
-              ),
-              Chip(
-                avatar: const Icon(Icons.build_outlined, size: 16),
-                label: Text(exercise.equipment),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
+          const SizedBox(height: AppSpacing.lg),
           Card(
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(AppSpacing.lg),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Thông tin nhóm cơ', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 8),
+                  const Text(
+                    'Thông tin nhóm cơ & Mô tả',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
                   Text('Nhóm cơ chính: ${exercise.muscleGroup}'),
                   if (exercise.secondaryMuscles.isNotEmpty) ...[
                     const SizedBox(height: 4),
-                    Text('Nhóm cơ phụ: ${exercise.secondaryMuscles.join(', ')}'),
+                    Text(
+                      'Nhóm cơ phụ: ${exercise.secondaryMuscles.join(', ')}',
+                      style: const TextStyle(color: AppColors.textSecondary),
+                    ),
                   ],
                   if (exercise.description.isNotEmpty) ...[
-                    const SizedBox(height: 10),
+                    const SizedBox(height: AppSpacing.sm),
                     Text(exercise.description),
                   ],
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: AppSpacing.md),
           if (exercise.instructions.isNotEmpty)
             Card(
               child: Padding(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(AppSpacing.lg),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Hướng dẫn thực hiện', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 10),
+                    const Text(
+                      'Hướng dẫn thực hiện',
+                      style:
+                          TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
                     ...exercise.instructions.asMap().entries.map(
                           (entry) => Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.only(bottom: 10),
                             child: Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 CircleAvatar(
                                   radius: 12,
-                                  backgroundColor: const Color(0xFFE4F4EC),
+                                  backgroundColor: AppColors.successSoft,
                                   child: Text(
                                     '${entry.key + 1}',
                                     style: const TextStyle(
                                       fontSize: 12,
-                                      fontWeight: FontWeight.bold,
-                                      color: Color(0xFF133F32),
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.primaryDark,
                                     ),
                                   ),
                                 ),
@@ -148,26 +163,32 @@ class ExerciseDetailScreen extends StatelessWidget {
                 ),
               ),
             ),
-          const SizedBox(height: 12),
-          if (exercise.safetyNotes.isNotEmpty)
+          if (exercise.safetyNotes.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.md),
             Card(
-              color: const Color(0xFFFFF8EC),
+              color: AppColors.warningSoft,
               child: Padding(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(AppSpacing.lg),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Row(
                       children: [
-                        Icon(Icons.health_and_safety_outlined, color: Color(0xFFB45309)),
+                        Icon(
+                          Icons.health_and_safety_outlined,
+                          color: AppColors.warning,
+                        ),
                         SizedBox(width: 8),
                         Text(
                           'Lưu ý tư thế & an toàn',
-                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 16,
+                          ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: AppSpacing.sm),
                     ...exercise.safetyNotes.map(
                       (note) => Padding(
                         padding: const EdgeInsets.only(bottom: 6),
@@ -178,14 +199,20 @@ class ExerciseDetailScreen extends StatelessWidget {
                 ),
               ),
             ),
-          const SizedBox(height: 24),
+          ],
+          const SizedBox(height: AppSpacing.xl),
         ],
       ),
       bottomNavigationBar: onAddToWorkout == null
           ? null
           : SafeArea(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.lg,
+                  AppSpacing.sm,
+                  AppSpacing.lg,
+                  AppSpacing.lg,
+                ),
                 child: FilledButton.icon(
                   onPressed: () {
                     onAddToWorkout!();
@@ -193,7 +220,9 @@ class ExerciseDetailScreen extends StatelessWidget {
                   },
                   icon: const Icon(Icons.add),
                   label: const Text('Thêm vào buổi tập'),
-                  style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(50),
+                  ),
                 ),
               ),
             ),

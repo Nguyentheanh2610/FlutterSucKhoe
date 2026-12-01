@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
 import '../models/fitness_models.dart';
 import '../providers/fittrack_provider.dart';
+import '../theme/app_theme.dart';
 import 'exercise_library_screen.dart';
 
 class ActiveWorkoutScreen extends StatefulWidget {
@@ -382,11 +383,11 @@ class _ActiveWorkoutScreenState extends State<ActiveWorkoutScreen> {
           if (isRestActive)
             Container(
               width: double.infinity,
-              color: const Color(0xFF133F32),
+              color: AppColors.secondary,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
               child: Row(
                 children: [
-                  const Icon(Icons.timer, color: Color(0xFF67D7A5)),
+                  const Icon(Icons.timer, color: AppColors.accent),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(

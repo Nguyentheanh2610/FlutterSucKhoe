@@ -4,6 +4,7 @@ import 'package:fittrack_vn/main.dart';
 import 'package:fittrack_vn/providers/fittrack_provider.dart';
 import 'package:fittrack_vn/repositories/sync_repository.dart';
 import 'package:fittrack_vn/screens/app_shell.dart';
+import 'package:fittrack_vn/screens/home_screen.dart';
 import 'package:fittrack_vn/screens/profile_screen.dart';
 import 'package:fittrack_vn/services/api_service.dart';
 import 'package:fittrack_vn/services/auth_service.dart';
@@ -43,8 +44,15 @@ void main() {
       ),
     );
 
-    await tester.scrollUntilVisible(find.text('Chạy bộ'), 200);
-    final runTile = find.text('Chạy bộ').first;
+    final runTile = find.descendant(
+      of: find.byType(HomeScreen),
+      matching: find.text('Chạy bộ'),
+    );
+    await tester.scrollUntilVisible(
+      runTile,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.ensureVisible(runTile);
     await tester.pumpAndSettle();
     await tester.tap(runTile);

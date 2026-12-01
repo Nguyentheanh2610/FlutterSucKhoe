@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import '../services/auth_service.dart';
+import '../theme/app_theme.dart';
 
 class AuthScreen extends StatefulWidget {
   final AuthService auth;
@@ -18,6 +19,7 @@ class _AuthScreenState extends State<AuthScreen> {
   final _confirm = TextEditingController();
   bool register = false, busy = false, obscure = true;
   String? error;
+
   @override
   void dispose() {
     _name.dispose();
@@ -42,7 +44,7 @@ class _AuthScreenState extends State<AuthScreen> {
       }
       widget.onSuccess();
     } catch (e) {
-      setState(() => error = _authErrorMessage(e));
+      if (mounted) setState(() => error = _authErrorMessage(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -50,95 +52,166 @@ class _AuthScreenState extends State<AuthScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-      body: Center(
-          child: SingleChildScrollView(
-              padding: const EdgeInsets.all(24),
+        body: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(AppSpacing.xl),
               child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 460),
-                  child: Form(
-                      key: _form,
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            const Icon(Icons.monitor_heart,
-                                size: 64, color: Color(0xFF16A36A)),
-                            const SizedBox(height: 12),
-                            const Text('FitTrack VN',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                    fontSize: 30, fontWeight: FontWeight.bold)),
-                            const Text('Khỏe hơn mỗi ngày',
-                                textAlign: TextAlign.center),
-                            const SizedBox(height: 28),
-                            Text(register ? 'Tạo tài khoản' : 'Đăng nhập',
-                                style:
-                                    Theme.of(context).textTheme.headlineSmall),
-                            const SizedBox(height: 16),
-                            if (register)
-                              TextFormField(
+                constraints: const BoxConstraints(maxWidth: 440),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(AppSpacing.xl),
+                      decoration: BoxDecoration(
+                        color: AppColors.secondary,
+                        borderRadius: BorderRadius.circular(AppRadius.xl),
+                      ),
+                      child: const Column(
+                        children: [
+                          Icon(
+                            Icons.bolt_rounded,
+                            size: 48,
+                            color: AppColors.accent,
+                          ),
+                          SizedBox(height: 8),
+                          Text(
+                            'FitTrack VN',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 28,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                              letterSpacing: -0.5,
+                            ),
+                          ),
+                          SizedBox(height: 4),
+                          Text(
+                            'Tập luyện chủ động • Theo dõi phục hồi mỗi ngày',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: Colors.white70,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.lg),
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(AppSpacing.xl),
+                        child: Form(
+                          key: _form,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                register ? 'Tạo tài khoản mới' : 'Đăng nhập',
+                                style: const TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.textPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: AppSpacing.lg),
+                              if (register) ...[
+                                TextFormField(
                                   controller: _name,
                                   decoration: const InputDecoration(
-                                      labelText: 'Họ và tên',
-                                      prefixIcon: Icon(Icons.person)),
+                                    labelText: 'Họ và tên',
+                                    prefixIcon: Icon(Icons.person_outline),
+                                  ),
                                   validator: (v) =>
                                       (v == null || v.trim().isEmpty)
                                           ? 'Nhập họ tên'
-                                          : null),
-                            if (register) const SizedBox(height: 12),
-                            TextFormField(
+                                          : null,
+                                ),
+                                const SizedBox(height: AppSpacing.md),
+                              ],
+                              TextFormField(
                                 controller: _email,
                                 keyboardType: TextInputType.emailAddress,
                                 decoration: const InputDecoration(
-                                    labelText: 'Email',
-                                    prefixIcon: Icon(Icons.email)),
+                                  labelText: 'Email',
+                                  prefixIcon: Icon(Icons.email_outlined),
+                                ),
                                 validator: (v) =>
                                     (v == null || !v.contains('@'))
                                         ? 'Email không hợp lệ'
-                                        : null),
-                            const SizedBox(height: 12),
-                            TextFormField(
+                                        : null,
+                              ),
+                              const SizedBox(height: AppSpacing.md),
+                              TextFormField(
                                 controller: _password,
                                 obscureText: obscure,
                                 decoration: InputDecoration(
-                                    labelText: 'Mật khẩu',
-                                    prefixIcon: const Icon(Icons.lock),
-                                    suffixIcon: IconButton(
-                                        icon: Icon(obscure
-                                            ? Icons.visibility
-                                            : Icons.visibility_off),
-                                        onPressed: () => setState(
-                                            () => obscure = !obscure))),
+                                  labelText: 'Mật khẩu',
+                                  prefixIcon: const Icon(Icons.lock_outline),
+                                  suffixIcon: IconButton(
+                                    icon: Icon(obscure
+                                        ? Icons.visibility_outlined
+                                        : Icons.visibility_off_outlined),
+                                    onPressed: () =>
+                                        setState(() => obscure = !obscure),
+                                  ),
+                                ),
                                 validator: (v) => (v == null || v.length < 8)
                                     ? 'Mật khẩu tối thiểu 8 ký tự'
-                                    : null),
-                            if (register) ...[
-                              const SizedBox(height: 12),
-                              TextFormField(
+                                    : null,
+                              ),
+                              if (register) ...[
+                                const SizedBox(height: AppSpacing.md),
+                                TextFormField(
                                   controller: _confirm,
                                   obscureText: true,
                                   decoration: const InputDecoration(
-                                      labelText: 'Nhập lại mật khẩu'),
+                                    labelText: 'Nhập lại mật khẩu',
+                                    prefixIcon: Icon(Icons.lock_reset_outlined),
+                                  ),
                                   validator: (v) => v != _password.text
                                       ? 'Mật khẩu nhập lại chưa khớp'
-                                      : null)
-                            ],
-                            if (error != null)
-                              Padding(
-                                  padding: const EdgeInsets.only(top: 12),
-                                  child: Text(error!,
-                                      style:
-                                          const TextStyle(color: Colors.red))),
-                            const SizedBox(height: 20),
-                            FilledButton(
+                                      : null,
+                                ),
+                              ],
+                              if (error != null) ...[
+                                const SizedBox(height: AppSpacing.md),
+                                Container(
+                                  padding: const EdgeInsets.all(AppSpacing.md),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.errorSoft,
+                                    borderRadius:
+                                        BorderRadius.circular(AppRadius.sm),
+                                  ),
+                                  child: Text(
+                                    error!,
+                                    style: const TextStyle(
+                                      color: AppColors.error,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: AppSpacing.xl),
+                              FilledButton(
                                 onPressed: busy ? null : submit,
-                                child: Padding(
-                                    padding: const EdgeInsets.all(12),
-                                    child: Text(busy
-                                        ? 'Đang xử lý...'
-                                        : (register
-                                            ? 'Đăng ký'
-                                            : 'Đăng nhập')))),
-                            TextButton(
+                                style: FilledButton.styleFrom(
+                                  minimumSize: const Size.fromHeight(50),
+                                ),
+                                child: busy
+                                    ? const SizedBox(
+                                        width: 20,
+                                        height: 20,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : Text(register ? 'Đăng ký' : 'Đăng nhập'),
+                              ),
+                              const SizedBox(height: AppSpacing.sm),
+                              TextButton(
                                 onPressed: busy
                                     ? null
                                     : () => setState(() {
@@ -147,14 +220,26 @@ class _AuthScreenState extends State<AuthScreen> {
                                         }),
                                 child: Text(register
                                     ? 'Đã có tài khoản? Đăng nhập'
-                                    : 'Chưa có tài khoản? Đăng ký')),
-                            const SizedBox(height: 12),
-                            const Text(
-                                'Cần kết nối máy chủ để đăng ký hoặc đăng nhập lần đầu.',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                    color: Colors.black54, fontSize: 12)),
-                          ]))))));
+                                    : 'Chưa có tài khoản? Đăng ký'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    const Text(
+                      'Cần kết nối máy chủ để đăng ký hoặc đăng nhập lần đầu.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
 }
 
 String _authErrorMessage(Object error) {

@@ -7,6 +7,7 @@ import 'screens/app_shell.dart';
 import 'screens/auth_screen.dart';
 import 'services/api_service.dart';
 import 'services/auth_service.dart';
+import 'theme/app_theme.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -43,24 +44,7 @@ class _FitTrackAppState extends State<FitTrackApp> {
   Widget build(BuildContext context) => MaterialApp(
         debugShowCheckedModeBanner: false,
         title: 'FitTrack VN',
-        theme: ThemeData(
-            useMaterial3: true,
-            colorScheme:
-                ColorScheme.fromSeed(seedColor: const Color(0xFF16A36A)),
-            scaffoldBackgroundColor: const Color(0xFFF6F8F7),
-            appBarTheme: const AppBarTheme(
-                backgroundColor: Color(0xFFF6F8F7), elevation: 0),
-            cardTheme: CardThemeData(
-                color: Colors.white,
-                elevation: 0,
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(18))),
-            inputDecorationTheme: InputDecorationTheme(
-                filled: true,
-                fillColor: Colors.white,
-                border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: BorderSide.none))),
+        theme: AppTheme.lightTheme,
         home: loggedIn
             ? AppShell(onLogout: () async {
                 final authService = context.read<AuthService>();

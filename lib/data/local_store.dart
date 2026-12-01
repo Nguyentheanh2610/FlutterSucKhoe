@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/app_exceptions.dart';
+import '../models/assistant_models.dart';
 import '../models/fitness_models.dart';
+import '../models/gamification_models.dart';
 import '../models/recovery_models.dart';
 import '../models/sync_models.dart';
 import '../models/training_plan_models.dart';
@@ -538,6 +540,138 @@ class LocalStore {
       await prefs.setString(
         _key(accountId, 'wellness_checkins'),
         jsonEncode(items.map((e) => e.toJson()).toList()),
+      );
+    });
+  }
+
+  static const int maxAssistantMessages = 100;
+
+  Future<List<AssistantMessage>> getAssistantMessages({
+    String? accountId,
+  }) async {
+    final prefs = await _prefsProvider();
+    final raw = prefs.getString(_key(accountId, 'assistant_messages'));
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      return _safeDecodeList(raw).map(AssistantMessage.fromJson).toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> saveAssistantMessages(
+    List<AssistantMessage> messages, {
+    String? accountId,
+  }) async {
+    await _synchronized(() async {
+      final prefs = await _prefsProvider();
+      final trimmed = messages.length > maxAssistantMessages
+          ? messages.sublist(messages.length - maxAssistantMessages)
+          : messages;
+      await prefs.setString(
+        _key(accountId, 'assistant_messages'),
+        jsonEncode(trimmed.map((e) => e.toJson()).toList()),
+      );
+    });
+  }
+
+  Future<void> clearAssistantMessages({String? accountId}) async {
+    await _synchronized(() async {
+      final prefs = await _prefsProvider();
+      await prefs.remove(_key(accountId, 'assistant_messages'));
+    });
+  }
+
+  Future<GamificationState> getGamificationState({String? accountId}) async {
+    final prefs = await _prefsProvider();
+    final raw = prefs.getString(_key(accountId, 'gamification_state'));
+    if (raw == null || raw.isEmpty) return GamificationState.empty();
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        return GamificationState.fromJson(decoded);
+      }
+      if (decoded is Map) {
+        return GamificationState.fromJson(Map<String, dynamic>.from(decoded));
+      }
+      return GamificationState.empty();
+    } catch (_) {
+      return GamificationState.empty();
+    }
+  }
+
+  Future<void> saveGamificationState(
+    GamificationState state, {
+    String? accountId,
+  }) async {
+    await _synchronized(() async {
+      final prefs = await _prefsProvider();
+      await prefs.setString(
+        _key(accountId, 'gamification_state'),
+        jsonEncode(state.toJson()),
+      );
+    });
+  }
+
+  Future<NotificationPreferences> getNotificationPreferences({
+    String? accountId,
+  }) async {
+    final prefs = await _prefsProvider();
+    final raw = prefs.getString(_key(accountId, 'notification_prefs'));
+    if (raw == null || raw.isEmpty) return const NotificationPreferences();
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        return NotificationPreferences.fromJson(
+          Map<String, dynamic>.from(decoded),
+        );
+      }
+      return const NotificationPreferences();
+    } catch (_) {
+      return const NotificationPreferences();
+    }
+  }
+
+  Future<void> saveNotificationPreferences(
+    NotificationPreferences preferences, {
+    String? accountId,
+  }) async {
+    await _synchronized(() async {
+      final prefs = await _prefsProvider();
+      await prefs.setString(
+        _key(accountId, 'notification_prefs'),
+        jsonEncode(preferences.toJson()),
+      );
+    });
+  }
+
+  Future<List<NotificationHistoryEntry>> getNotificationHistory({
+    String? accountId,
+  }) async {
+    final prefs = await _prefsProvider();
+    final raw = prefs.getString(_key(accountId, 'notification_history'));
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      return _safeDecodeList(raw)
+          .map(NotificationHistoryEntry.fromJson)
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> saveNotificationHistory(
+    List<NotificationHistoryEntry> entries, {
+    String? accountId,
+  }) async {
+    await _synchronized(() async {
+      final prefs = await _prefsProvider();
+      final trimmed = entries.length > 100
+          ? entries.sublist(entries.length - 100)
+          : entries;
+      await prefs.setString(
+        _key(accountId, 'notification_history'),
+        jsonEncode(trimmed.map((e) => e.toJson()).toList()),
       );
     });
   }
