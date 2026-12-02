@@ -2,20 +2,23 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
 class ApiService {
-  // Flutter web uses the computer hosting the browser. Android emulators
-  // reach that same computer through 10.0.2.2.
+  static const String _envBaseUrl =
+      String.fromEnvironment('API_BASE_URL');
+  static const String _lanBaseUrl = 'http://192.168.1.11:8000/api';
+
+  // Flutter web/desktop use the local host; mobile devices connect over LAN.
   static String get baseUrl {
+    if (_envBaseUrl.isNotEmpty) return _envBaseUrl;
     if (kIsWeb) return 'http://127.0.0.1:8000/api';
     switch (defaultTargetPlatform) {
       case TargetPlatform.android:
-        return 'http://10.0.2.2:8000/api';
       case TargetPlatform.iOS:
+      case TargetPlatform.fuchsia:
+        return _lanBaseUrl;
       case TargetPlatform.macOS:
       case TargetPlatform.windows:
       case TargetPlatform.linux:
         return 'http://127.0.0.1:8000/api';
-      case TargetPlatform.fuchsia:
-        return 'http://10.0.2.2:8000/api';
     }
   }
 
