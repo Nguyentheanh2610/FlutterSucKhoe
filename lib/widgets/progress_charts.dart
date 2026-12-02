@@ -1,5 +1,5 @@
 import 'package:fl_chart/fl_chart.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../core/date_time_utils.dart';
 import '../models/fitness_models.dart';
 import '../models/recovery_models.dart';

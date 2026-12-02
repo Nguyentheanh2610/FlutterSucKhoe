@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../models/recovery_models.dart';
 import '../models/training_plan_models.dart';
 import '../providers/fittrack_provider.dart';

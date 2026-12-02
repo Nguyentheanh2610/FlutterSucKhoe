@@ -5,7 +5,7 @@ import 'package:fittrack_vn/repositories/workout_repository.dart';
 import 'package:fittrack_vn/screens/progress_screen.dart';
 import 'package:fittrack_vn/services/progress_analytics_service.dart';
 import 'package:fittrack_vn/services/progress_insight_engine.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';

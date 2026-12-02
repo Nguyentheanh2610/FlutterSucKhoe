@@ -8,7 +8,7 @@ import 'package:fittrack_vn/models/training_plan_models.dart';
 import 'package:fittrack_vn/providers/fittrack_provider.dart';
 import 'package:fittrack_vn/screens/fittrack_assistant_screen.dart';
 import 'package:fittrack_vn/services/fittrack_assistant_engine.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';

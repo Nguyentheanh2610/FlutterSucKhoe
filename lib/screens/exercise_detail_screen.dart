@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../models/fitness_models.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_widgets.dart';

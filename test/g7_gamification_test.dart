@@ -10,7 +10,7 @@ import 'package:fittrack_vn/screens/challenges_screen.dart';
 import 'package:fittrack_vn/screens/notification_settings_screen.dart';
 import 'package:fittrack_vn/services/gamification_engine.dart';
 import 'package:fittrack_vn/services/smart_notification_service.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
