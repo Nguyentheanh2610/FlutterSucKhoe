@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 class ApiService {
   static const String _envBaseUrl =
       String.fromEnvironment('API_BASE_URL');
-  static const String _lanBaseUrl = 'http://192.168.1.11:8000/api';
+  static const String _lanBaseUrl = 'http://192.168.1.37:8000/api';
 
   // Flutter web/desktop use the local host; mobile devices connect over LAN.
   static String get baseUrl {
